@@ -17,6 +17,7 @@ from core.geo import clamp, rotate_2d, wrap_angle_deg
 from core.geofence import GeofenceManager, polygon_centroid
 from core.mission_loader import MissionManager
 from core.route_planner import check_routes
+from core.v4_online_controller import V4OnlineFormationController
 
 
 class FormationController:
@@ -36,6 +37,11 @@ class FormationController:
 
         c = cfg.get("controller", {})
         self.control_hz = float(c.get("control_hz", 10.0))
+        self.controller_mode: str = str(c.get("controller_mode", "classic"))
+        if self.controller_mode not in ("classic", "v4_online"):
+            self.controller_mode = "classic"
+        speed_tau = float(cfg.get("sim", {}).get("speed_tau_s", 0.45))
+        self.v4_engine = V4OnlineFormationController(speed_tau_s=speed_tau, control_hz=self.control_hz)
         self.staging_tol_m = float(c.get("staging_tolerance_m", 1.8))
         self.kp_pos = float(c.get("kp_pos", 0.95))
         self.lookahead_s = float(c.get("lookahead_s", 1.0))
@@ -121,6 +127,8 @@ class FormationController:
             "run_min_obstacle_clearance_m": 999.0,
             "run_min_wall_clearance_m": 999.0,
             "protocol_audit": {},
+            "controller_mode": self.controller_mode,
+            "v4_online": self.v4_engine.get_telemetry(),
             "staging_ready": False,
             "staging_max_err_m": 0.0,
             "geofence_ok": True,
@@ -177,6 +185,7 @@ class FormationController:
                 "avoid_gain_intruder": round(self.avoid_gain_intruder, 3),
                 "avoid_gain_buoy": round(self.avoid_gain_buoy, 3),
                 "colregs_starboard_bias": round(self.colregs_starboard_bias, 3),
+                "controller_mode": self.controller_mode,
                 "fault_policy": self.fault_policy,
                 "low_battery_v": round(self.low_battery_v, 2),
             }
@@ -209,7 +218,15 @@ class FormationController:
                 setattr(self, k, value)
             if "fault_policy" in updates and str(updates["fault_policy"]) in ("fleet_hold", "single_hold_degrade"):
                 self.fault_policy = str(updates["fault_policy"])
-            self._log_event("info", f"控制/容错参数已在线更新 (policy={self.fault_policy}, kp={self.kp_pos:.2f})")
+            if "controller_mode" in updates and str(updates["controller_mode"]) in ("classic", "v4_online"):
+                new_mode = str(updates["controller_mode"])
+                if new_mode != self.controller_mode:
+                    self.controller_mode = new_mode
+                    self.v4_engine.reset()
+            self._log_event(
+                "info",
+                f"控制/容错参数已在线更新 (ctrl={self.controller_mode}, policy={self.fault_policy}, kp={self.kp_pos:.2f})",
+            )
             return self.get_params()
 
     # ------------------------------------------------------------------
@@ -632,6 +649,7 @@ class FormationController:
                 self.sim_time_s = 0.0
                 self.degraded_boats.clear()
                 self._reset_morph()
+                self.v4_engine.reset()
                 self._run_min_inter_usv_m = 999.0
                 self._run_min_obstacle_clearance_m = 999.0
                 self._run_min_wall_clearance_m = 999.0
@@ -677,6 +695,7 @@ class FormationController:
             self.sim_time_s = 0.0
             self.degraded_boats.clear()
             self._reset_morph()
+            self.v4_engine.reset()
             self.auto_start_after_staging = False
             self._hold(self.dock_slots or self.participants())
             self.paused_from = ""
@@ -989,18 +1008,79 @@ class FormationController:
                         if look_dt > 0.05
                         else refs
                     )
-                    for bid in healthy_boats:
-                        st = states.get(bid)
-                        ref = refs.get(bid)
-                        if not st or not ref:
-                            continue
-                        self._drive_boat(
-                            bid, st, ref, states,
-                            max_speed=self.max_speed_mps,
-                            feedforward=True,
-                            avoid_intruder=(self.mission.mission_mode == "formation"),
-                            ahead_ref=ahead_refs.get(bid),
+                    if self.controller_mode == "v4_online" and self.mission.mission_mode == "formation":
+                        nom_edge_now = max(
+                            1.2,
+                            self.mission.nominal_edge_length_m
+                            * self.mission.transform.radius_scale
+                            * self.morph_target_radius,
                         )
+                        eff_inter_rep = min(
+                            self.inter_usv_repulse_dist_m,
+                            max(0.38 * 2.4 + 0.35, nom_edge_now * 0.68),
+                        )
+                        eff_inter_safe = min(
+                            self.inter_usv_safe_dist_m,
+                            max(0.38 * 2.2 + 0.12, eff_inter_rep - 0.35),
+                        )
+
+                        def _sample_ref_single(bid_q: str, t_q: float) -> Dict[str, float]:
+                            raw_q = self.mission.sample_boats(t_q)
+                            morphed_q = self._apply_morph_refs(raw_q, t_q)
+                            return morphed_q.get(bid_q, refs[bid_q])
+
+                        is_preplanned = (
+                            self.mission.has_preplanned_avoidance
+                            and self.mission.transform.tracking_mode == "preplanned_track"
+                        )
+                        v4_cmds = self.v4_engine.step_fleet(
+                            dt=step_dt,
+                            sim_time_s=self.sim_time_s,
+                            healthy_boats=healthy_boats,
+                            states=states,
+                            refs=refs,
+                            sample_ref_fn=_sample_ref_single,
+                            duration_s=self.mission.duration_s,
+                            geofence=self.geofence,
+                            buoys=self.mission.buoys,
+                            kp_pos=self.kp_pos,
+                            max_speed=self.max_speed_mps,
+                            inter_safe_d=eff_inter_safe,
+                            intr_margin=(0.12 if is_preplanned else self.intruder_safe_margin_m),
+                            starboard_bias=self.colregs_starboard_bias,
+                            avoid_intruder=(bool(self.mission.intruder_track) and not is_preplanned),
+                        )
+                        for bid in healthy_boats:
+                            st = states.get(bid)
+                            ref = refs.get(bid)
+                            cmd = v4_cmds.get(bid)
+                            if not st or not ref or cmd is None:
+                                continue
+                            vx_app, vy_app, ox, oy = cmd
+                            self._dispatch_velocity_target(
+                                bid,
+                                st,
+                                ref,
+                                vx_app,
+                                vy_app,
+                                max_speed=self.max_speed_mps,
+                                ahead_ref=ahead_refs.get(bid),
+                                feedforward=True,
+                                allow_ahead_blend=(math.hypot(ox, oy) < 0.08),
+                            )
+                    else:
+                        for bid in healthy_boats:
+                            st = states.get(bid)
+                            ref = refs.get(bid)
+                            if not st or not ref:
+                                continue
+                            self._drive_boat(
+                                bid, st, ref, states,
+                                max_speed=self.max_speed_mps,
+                                feedforward=True,
+                                avoid_intruder=(self.mission.mission_mode == "formation"),
+                                ahead_ref=ahead_refs.get(bid),
+                            )
                     # 入侵船 usv3 升级为闭环前馈 + 位置反馈 + 曲线前瞻跟踪，精准卡点时空交汇
                     intr_ref = self.mission.sample_intruder(self.sim_time_s)
                     if intr_ref and "usv3" in states and "usv3" not in self.degraded_boats:
@@ -1065,6 +1145,67 @@ class FormationController:
             spd = min(spd, max(0.0, math.hypot(ex, ey) - 0.08) * 0.6)
             yaw_cmd = st3.yaw_rad
         self.fleet.send_goto("usv3", tx, ty, min(spd, self.max_speed_mps), yaw_cmd)
+
+    def _dispatch_velocity_target(
+        self,
+        bid: str,
+        st: BoatState,
+        ref: Dict[str, float],
+        vx: float,
+        vy: float,
+        max_speed: float,
+        ahead_ref: Optional[Dict[str, float]] = None,
+        feedforward: bool = True,
+        allow_ahead_blend: bool = True,
+    ) -> None:
+        """Convert desired ENU velocity vector into geofence-safe ArduRover GUIDED lookahead target."""
+        ex = ref["x"] - st.east_m
+        ey = ref["y"] - st.north_m
+        spd = math.hypot(vx, vy)
+        if spd > max_speed and spd > 1e-9:
+            scale = max_speed / spd
+            vx *= scale
+            vy *= scale
+            spd = max_speed
+
+        look_t = self.lookahead_s
+        target_e = st.east_m + vx * look_t
+        target_n = st.north_m + vy * look_t
+        if ahead_ref is not None and feedforward and allow_ahead_blend:
+            target_e = 0.62 * target_e + 0.38 * (ahead_ref["x"] + 0.35 * ex)
+            target_n = 0.62 * target_n + 0.38 * (ahead_ref["y"] + 0.35 * ey)
+
+        if spd > 0.05:
+            de = target_e - st.east_m
+            dn = target_n - st.north_m
+            ld = math.hypot(de, dn)
+            if ld > 1e-4:
+                clamped_ld = clamp(ld, 0.75, 1.05)
+                if clamped_ld != ld:
+                    scale_ld = clamped_ld / ld
+                    target_e = st.east_m + de * scale_ld
+                    target_n = st.north_m + dn * scale_ld
+            else:
+                target_e = st.east_m + (vx / spd) * 0.75
+                target_n = st.north_m + (vy / spd) * 0.75
+
+        if self.geofence.enabled and len(self.geofence.safe_polygon) >= 3:
+            ok_t, dist_t = self.geofence.check_point(target_e, target_n, use_safe=True)
+            ok_cur, _ = self.geofence.check_point(st.east_m, st.north_m, use_safe=False)
+            if (not ok_t) and (self.state != "STAGING" or ok_cur):
+                cx, cy = polygon_centroid(self.geofence.safe_polygon)
+                pull_x = cx - st.east_m
+                pull_y = cy - st.north_m
+                pn = max(1e-3, math.hypot(pull_x, pull_y))
+                blend = clamp((-dist_t) / 2.5, 0.3, 1.0)
+                target_e = target_e * (1.0 - blend) + (st.east_m + pull_x / pn * 2.0) * blend
+                target_n = target_n * (1.0 - blend) + (st.north_m + pull_y / pn * 2.0) * blend
+                spd = min(spd, max_speed * 0.75)
+
+        target_e, target_n = self.geofence.constrain_target(target_e, target_n)
+        yaw_cmd = math.atan2(target_n - st.north_m, target_e - st.east_m) if spd > 0.08 else ref["yaw"]
+        self._last_targets[bid] = (round(target_e, 2), round(target_n, 2))
+        self.fleet.send_goto(bid, target_e, target_n, spd, yaw_cmd)
 
     def _drive_boat(
         self,
@@ -1367,6 +1508,8 @@ class FormationController:
                 "run_min_obstacle_clearance_m": round(self._run_min_obstacle_clearance_m, 3),
                 "run_min_wall_clearance_m": round(self._run_min_wall_clearance_m, 3) if self._run_min_wall_clearance_m < 900 else 999.0,
                 "protocol_audit": protocol_audit,
+                "controller_mode": self.controller_mode,
+                "v4_online": self.v4_engine.get_telemetry(),
                 "gps_health": {"worst_hdop": worst_hdop, "min_satellites": min_sats, "quality": gps_quality},
                 "geofence_ok": gf_ok,
             }

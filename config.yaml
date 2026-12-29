@@ -71,6 +71,8 @@ rc:
 
 controller:
   control_hz: 10.0
+  # 控制器模式: "classic"(原有前馈+APF) | "v4_online"(v4 极简三支柱在线闭环: GPS阵列剪切+B样条MPC+精确KKT曲率滤子)
+  controller_mode: "classic"
   # 集结阶段到达 t=0 队形初始点的容差半径 (m)
   staging_tolerance_m: 0.6
   # 前馈+位置反馈跟踪参数 (适配 5m x 25m、70x30cm 实船平稳编队，柔顺防猛冲防打转)

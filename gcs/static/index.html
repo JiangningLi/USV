@@ -917,6 +917,13 @@
       <details class="acc">
         <summary>控制/避障参数热调 &amp; 容错策略</summary>
         <div class="acc-body">
+          <label class="field">在线编队控制器算法（支持下湖 A/B 对比）
+            <select id="pCtrlMode" onchange="applyCtrlParams()">
+              <option value="classic">classic (传统前馈 + APF 排斥)</option>
+              <option value="v4_online">v4_online (三支柱 GPS 阵列剪切 + B样条 MPC + KKT)</option>
+            </select>
+          </label>
+          <div id="v4TelemetryLine" class="hint" style="color:var(--blue);">v4 遥测: 待机</div>
           <div class="grid2">
             <label class="field">故障容错策略
               <select id="pFaultPolicy" onchange="applyCtrlParams()">
@@ -1519,6 +1526,7 @@ function applyBoatConfig(persist) {
 }
 function applyCtrlParams() {
   apiPost('/api/controller/params', {
+    controller_mode: el('pCtrlMode') ? el('pCtrlMode').value : 'classic',
     fault_policy: el('pFaultPolicy').value, low_battery_v: parseFloat(el('pLowBat').value) || 10.0,
     kp_pos: parseFloat(el('pKp').value), lookahead_s: parseFloat(el('pLook').value),
     avoid_gain_intruder: parseFloat(el('pGainIntr').value), avoid_gain_buoy: parseFloat(el('pGainBuoy').value),
@@ -2058,6 +2066,16 @@ function renderUI(st) {
     if (typeof he.wind_speed_mps === 'number') el('hWind').value = he.wind_speed_mps;
     if (typeof he.wave_dir_deg === 'number') el('hWaveDir').value = he.wave_dir_deg;
     const pm = st.params || {};
+    if (pm.controller_mode && el('pCtrlMode')) el('pCtrlMode').value = pm.controller_mode;
+    if (el('v4TelemetryLine')) {
+      const v4 = (st.metrics && st.metrics.v4_online) || {};
+      const cm = (st.metrics && st.metrics.controller_mode) || pm.controller_mode || 'classic';
+      if (cm === 'v4_online') {
+        el('v4TelemetryLine').textContent = `v4 在线闭环 · σ_min=${(v4.sigma_min||0).toFixed(2)} · 求解=${(v4.solve_ms||0).toFixed(1)}ms · 曲率违约=${v4.curv_violations||0}`;
+      } else {
+        el('v4TelemetryLine').textContent = '当前为 classic 传统模式（切换 v4_online 可启用三支柱在线闭环）';
+      }
+    }
     if (pm.fault_policy) el('pFaultPolicy').value = pm.fault_policy;
     if (typeof pm.low_battery_v === 'number') el('pLowBat').value = pm.low_battery_v;
     if (typeof pm.kp_pos === 'number') { el('pKp').value = pm.kp_pos; el('lblKp').textContent = pm.kp_pos.toFixed(2); }

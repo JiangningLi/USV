@@ -66,6 +66,21 @@ class FormationRecorder:
         )
         for bid in self.BOAT_IDS:
             cols.extend(f"{bid}_{field}" for field in ("connected", "fc_connected", "gps_fix", "battery_v", "hold_ack"))
+        cols.extend([
+            "controller_mode",
+            "v4_solve_ms",
+            "v4_sigma_min",
+            "v4_G11",
+            "v4_G12",
+            "v4_G21",
+            "v4_curv_viol",
+            "usv0_chat_e",
+            "usv0_chat_n",
+            "usv1_chat_e",
+            "usv1_chat_n",
+            "usv2_chat_e",
+            "usv2_chat_n",
+        ])
         return cols
 
     def start(self, mission_summary: Dict[str, Any], geofence_dict: Dict[str, Any]) -> str:
@@ -159,6 +174,24 @@ class FormationRecorder:
                 st = states.get(bid)
                 row.extend([int(st.connected), int(st.fc_connected), st.gps_fix, st.battery_v, st.hold_ack]
                            if st else [""] * 5)
+            v4t = metrics.get("v4_online") or {}
+            gdiv = v4t.get("G_div0") or [0.0, 0.0, 0.0]
+            drifts = v4t.get("drifts") or {}
+            row.extend([
+                metrics.get("controller_mode", "classic"),
+                v4t.get("solve_ms", 0.0),
+                v4t.get("sigma_min", 0.0),
+                gdiv[0] if len(gdiv) >= 3 else 0.0,
+                gdiv[1] if len(gdiv) >= 3 else 0.0,
+                gdiv[2] if len(gdiv) >= 3 else 0.0,
+                v4t.get("curv_violations", 0),
+                drifts.get("usv0", [0.0, 0.0])[0],
+                drifts.get("usv0", [0.0, 0.0])[1],
+                drifts.get("usv1", [0.0, 0.0])[0],
+                drifts.get("usv1", [0.0, 0.0])[1],
+                drifts.get("usv2", [0.0, 0.0])[0],
+                drifts.get("usv2", [0.0, 0.0])[1],
+            ])
             self._writer.writerow(row)
             self._sample_count += 1
             if self._sample_count % 20 == 0:

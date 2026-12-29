@@ -45,7 +45,10 @@ sha256sum() { shasum -a 256 "$@"; }
             self.assertEqual(agent.read_bytes(), b"# old" if fail else deploy.SOURCE.read_bytes())
             self.assertIn("--old" if fail else "--listen-port 15100", run.read_text())
             for name in deploy.STARTUP:
-                expected = b"# original" if fail else (ROOT.parent / "usv_fleet_scripts" / name).read_bytes()
+                src_dir = ROOT.parent / "usv_fleet_scripts"
+                if not (src_dir / name).exists():
+                    src_dir = ROOT / "onboard" / "fleet_scripts"
+                expected = b"# original" if fail else (src_dir / name).read_bytes()
                 self.assertEqual((home / name).read_bytes(), expected)
             self.assertFalse(list(folder.glob(".deploy.*")))
 
