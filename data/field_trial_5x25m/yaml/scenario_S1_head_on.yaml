@@ -1,0 +1,229 @@
+geofence:
+  name: lake_trial_5x25m
+  frame_id: local_enu_centered
+  length_x_m: 25.0
+  width_y_m: 5.0
+  bounds_centered_enu_m:
+    x_min: 0.0
+    x_max: 25.0
+    y_min: -2.5
+    y_max: 2.5
+  bounds_corner_origin_m:
+    x_min: 0.0
+    x_max: 25.0
+    y_min: 0.0
+    y_max: 5.0
+    transform_from_centered: x_corner = x, y_corner = y + 2.5
+  polygon_centered_ccw_m:
+  - - 0.0
+    - -2.5
+  - - 25.0
+    - -2.5
+  - - 25.0
+    - 2.5
+  - - 0.0
+    - 2.5
+  - - 0.0
+    - -2.5
+  inner_safety_buffer_m: 0.5
+  rtk_datum_template:
+    origin_lat_deg: 0.0
+    origin_lon_deg: 0.0
+    origin_alt_m: 0.0
+    x_axis_azimuth_from_east_deg: 0.0
+hull_spec:
+  shape: pointed_bow_square_stern
+  shape_cn: 尖艏方艉
+  length_m: 0.7
+  beam_m: 0.3
+  bounding_radius_m: 0.3808
+formation_parameters:
+  x_c_start_m: 2.5
+  x_c_end_m: 22.5
+  advance_speed_V0_mps: 0.5
+  circumradius_R_m: 1.25
+  equilateral_edge_L_star_m: 2.1651
+  angular_rate_omega_radps: 0.15708
+  total_rotation_deg: 360.0
+scenario:
+  scenario_id: S1_head_on
+  title: Head-On Center Penetration
+  trajectory_mode: PI_MAWM_CB_ISF_AVOIDED_COLLISION_FREE
+  description: Intruder travels West along y=0 from (23.00, 0.00) m to (2.00, 0.00)
+    m at 0.525 m/s; closed-loop PI-MAWM + CB-ISF formation smoothly sidesteps inside
+    the 5 m x 25 m geofence and re-locks.
+  verified_clearance_and_kinematics:
+    collision_free: true
+    min_intruder_center_dist_m: 1.0934
+    min_intruder_hull_gap_m: 0.6436
+    min_intruder_time_s: 20.9
+    per_usv_intruder_hull_gap_m:
+      usv_0: 0.6436
+      usv_1: 1.2948
+      usv_2: 1.3168
+    min_peer_center_dist_m: 1.6315
+    min_peer_hull_gap_m: 1.0939
+    min_formation_fence_center_m: 0.7279
+    min_formation_fence_hull_gap_m: 0.4353
+    min_intruder_fence_hull_gap_m: 1.65
+    act1_edge_rmse_m: 0.1581
+    final_10s_edge_rmse_m: 0.1878
+    speed_range_mps:
+    - 0.2474
+    - 0.9183
+    max_yaw_rate_degps: 57.51
+    cb_isf_max_curv_1ps2: 1.04524
+    cb_isf_violations: 0
+    applied_jerk_rms_1ps2: 0.3879
+    cb_isf_phase_a_zero_pct: 99.07
+  csv_files:
+    usv_0_5hz: csv/S1_head_on/usv0_avoided_5hz.csv
+    usv_1_5hz: csv/S1_head_on/usv1_avoided_5hz.csv
+    usv_2_5hz: csv/S1_head_on/usv2_avoided_5hz.csv
+    intruder_5hz: csv/S1_head_on/usv_intruder_5hz.csv
+    combined_5hz: csv/S1_head_on/combined_3plus1_avoided_5hz.csv
+    combined_50hz: csv/S1_head_on/combined_3plus1_avoided_50hz.csv
+  avoided_keyframes_4s:
+  - t_s: 0.0
+    usv_0_xy_m:
+    - 3.75
+    - 0.0
+    usv_1_xy_m:
+    - 1.875
+    - 1.083
+    usv_2_xy_m:
+    - 1.875
+    - -1.083
+    intruder_xy_m:
+    - 23.0
+    - 0.0
+  - t_s: 4.0
+    usv_0_xy_m:
+    - 5.697
+    - 0.768
+    usv_1_xy_m:
+    - 3.48
+    - 0.535
+    usv_2_xy_m:
+    - 4.846
+    - -1.414
+    intruder_xy_m:
+    - 20.9
+    - 0.0
+  - t_s: 8.0
+    usv_0_xy_m:
+    - 6.981
+    - 1.327
+    usv_1_xy_m:
+    - 5.373
+    - -0.375
+    usv_2_xy_m:
+    - 7.562
+    - -0.97
+    intruder_xy_m:
+    - 18.8
+    - 0.0
+  - t_s: 12.0
+    usv_0_xy_m:
+    - 8.216
+    - 1.263
+    usv_1_xy_m:
+    - 7.806
+    - -1.054
+    usv_2_xy_m:
+    - 9.927
+    - -0.192
+    intruder_xy_m:
+    - 16.7
+    - 0.0
+  - t_s: 16.0
+    usv_0_xy_m:
+    - 9.579
+    - 0.729
+    usv_1_xy_m:
+    - 10.558
+    - -1.289
+    usv_2_xy_m:
+    - 11.785
+    - 0.553
+    intruder_xy_m:
+    - 14.6
+    - 0.0
+  - t_s: 20.0
+    usv_0_xy_m:
+    - 10.957
+    - -0.232
+    usv_1_xy_m:
+    - 12.385
+    - -1.765
+    usv_2_xy_m:
+    - 13.193
+    - 1.622
+    intruder_xy_m:
+    - 12.5
+    - 0.0
+  - t_s: 24.0
+    usv_0_xy_m:
+    - 13.058
+    - -1.48
+    usv_1_xy_m:
+    - 15.097
+    - -0.797
+    usv_2_xy_m:
+    - 14.654
+    - 1.11
+    intruder_xy_m:
+    - 10.4
+    - 0.0
+  - t_s: 28.0
+    usv_0_xy_m:
+    - 16.197
+    - -1.119
+    usv_1_xy_m:
+    - 17.823
+    - 0.497
+    usv_2_xy_m:
+    - 15.89
+    - 1.059
+    intruder_xy_m:
+    - 8.3
+    - 0.0
+  - t_s: 32.0
+    usv_0_xy_m:
+    - 19.117
+    - -1.176
+    usv_1_xy_m:
+    - 19.488
+    - 0.974
+    usv_2_xy_m:
+    - 17.361
+    - 0.179
+    intruder_xy_m:
+    - 6.2
+    - 0.0
+  - t_s: 36.0
+    usv_0_xy_m:
+    - 21.751
+    - -0.784
+    usv_1_xy_m:
+    - 20.735
+    - 1.363
+    usv_2_xy_m:
+    - 19.46
+    - -0.657
+    intruder_xy_m:
+    - 4.1
+    - 0.0
+  - t_s: 40.0
+    usv_0_xy_m:
+    - 23.974
+    - -0.032
+    usv_1_xy_m:
+    - 21.97
+    - 1.134
+    usv_2_xy_m:
+    - 22.049
+    - -1.145
+    intruder_xy_m:
+    - 2.0
+    - 0.0

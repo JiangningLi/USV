@@ -1,0 +1,25 @@
+formation:
+  name: helical_3usv_rotating_triangle_5x25m
+  n_vessels: 3
+  vessel_ids:
+  - usv_0
+  - usv_1
+  - usv_2
+  duration_s: 40.0
+  dt_ctrl_s: 0.2
+  dt_sim_s: 0.02
+  parameters:
+    x_c_start_m: 2.5
+    x_c_end_m: 22.5
+    advance_speed_V0_mps: 0.5
+    circumradius_R_m: 1.25
+    equilateral_edge_L_star_m: 2.1651
+    angular_rate_omega_radps: 0.15708
+    total_rotation_deg: 360.0
+  calibration_only_csvs:
+    combined_5hz: csv/formation_only_no_intruder/formation_3usv_5hz.csv
+    combined_50hz: csv/formation_only_no_intruder/formation_3usv_50hz.csv
+    per_vessel_5hz:
+    - csv/formation_only_no_intruder/usv0_5hz.csv
+    - csv/formation_only_no_intruder/usv1_5hz.csv
+    - csv/formation_only_no_intruder/usv2_5hz.csv

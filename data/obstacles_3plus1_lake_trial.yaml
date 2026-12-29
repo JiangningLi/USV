@@ -1,0 +1,52 @@
+benchmark: "3+1 Helical Rotating-Triangle Formation (Outdoor Lake Trial)"
+coordinate_frame: "ENU (East-North-Up, meters, radians, counterclockwise yaw positive)"
+duration_s: 40.0
+
+formation:
+  num_usvs: 3
+  center_velocity_enu_mps: [1.15, 0.0]
+  circumradius_m: 3.0
+  nominal_edge_length_m: 5.196
+  angular_rate_radps: 0.16
+  initial_phase_rad: 0.0
+  hull_radius_m: 0.65
+  perception_mask_radius_m: 15.0
+  virtual_ais_broadcast_hz: 20.0
+
+dynamic_intruder_usv:
+  id: 3
+  hull_radius_m: 0.75
+  speed_range_mps: [0.95, 1.35]
+  nominal_speed_mps: 1.15
+  encounter_center_enu_m: [20.7, 0.0]
+  encounter_time_s: 18.0
+  modes:
+    head_on:
+      heading_deg: 180.0
+      start_pos_enu_m: [41.4, 0.0]
+      velocity_enu_mps: [-1.15, 0.0]
+    starboard_crossing:
+      heading_deg: -90.0
+      start_pos_enu_m: [20.7, 20.7]
+      velocity_enu_mps: [0.0, -1.15]
+    port_oblique:
+      heading_deg: 70.0
+      start_pos_enu_m: [13.62, -19.452]
+      velocity_enu_mps: [0.3933, 1.0806]
+    intruder_plus_buoy:
+      uses_intruder_mode: "head_on"
+      active_virtual_buoys: ["buoy_north_flank"]
+
+virtual_static_obstacles:
+  - id: "buoy_north_flank"
+    type: "static_buoy"
+    position_enu_m: [23.0, 4.8]
+    radius_m: 0.7
+    safety_buffer_m: 0.50
+    description: "Isolated north flank virtual buoy for intruder_plus_buoy encounter mode"
+  - id: "buoy_south_flank_optional"
+    type: "static_buoy"
+    position_enu_m: [23.0, -4.8]
+    radius_m: 0.7
+    safety_buffer_m: 0.50
+    description: "Optional symmetric south flank buoy for mirrored lake-trial testing"

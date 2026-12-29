@@ -1,0 +1,2364 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>无人船编队 · 航行控制台</title>
+<style>
+  :root {
+    --bg: #07131f;
+    --surface: #0b1926;
+    --surface-2: #122536;
+    --glass: rgba(11, 27, 41, 0.94);
+    --border: rgba(148, 163, 184, 0.16);
+    --border-hi: rgba(56, 189, 248, 0.42);
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --blue: #56d7ec;
+    --green: #22c55e;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --purple: #a78bfa;
+    --radius: 10px;
+  }
+  :root { color-scheme:dark; scrollbar-color:#315169 #0b1926; scrollbar-width:thin }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* 顶部精简状态栏 */
+  header {
+    height: 58px;
+    background: rgba(11, 18, 32, 0.96);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    gap: 12px;
+    flex-shrink: 0;
+    z-index: 30;
+  }
+  .h-left, .h-mid, .h-right { display: flex; align-items: center; gap: 8px; }
+  .brand { font-weight: 700; font-size: 14px; letter-spacing: 0.2px; display: flex; align-items: center; gap: 7px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    background: var(--surface-2); border: 1px solid var(--border); white-space: nowrap;
+  }
+  .pill.sim { color: var(--blue); border-color: rgba(56,189,248,0.4); background: rgba(56,189,248,0.12); }
+  .pill.real { color: var(--amber); border-color: rgba(245,158,11,0.4); background: rgba(245,158,11,0.12); }
+  .pill.ok { color: var(--green); border-color: rgba(34,197,94,0.4); background: rgba(34,197,94,0.12); }
+  .pill.warn { color: var(--amber); border-color: rgba(245,158,11,0.4); background: rgba(245,158,11,0.12); }
+  .pill.err { color: var(--red); border-color: rgba(239,68,68,0.5); background: rgba(239,68,68,0.16); }
+
+  .progress-wrap { width: 128px; height: 6px; background: #1e293b; border-radius: 999px; overflow: hidden; }
+  .progress-bar { height: 100%; background: linear-gradient(90deg, var(--blue), var(--green)); width: 0%; transition: width 0.2s; }
+  .t-num { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 12px; }
+
+  /* 通用按钮与表单 */
+  .btn {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    padding: 6px 11px;
+    border-radius: 7px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    white-space: nowrap;
+  }
+  .btn:hover { background: #1f2d47; border-color: rgba(148,163,184,0.34); }
+  .btn:active { transform: translateY(1px); }
+  .btn.primary { background: #0284c7; border-color: #0ea5e9; color: #fff; }
+  .btn.primary:hover { background: #0369a1; }
+  .btn.success { background: #15803d; border-color: #22c55e; color: #fff; }
+  .btn.success:hover { background: #166534; }
+  .btn.warn { background: #b45309; border-color: #f59e0b; color: #fff; }
+  .btn.danger { background: #dc2626; border-color: #ef4444; color: #fff; }
+  .btn.danger:hover { background: #b91c1c; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+  .btn.ghost:hover { background: rgba(148,163,184,0.12); color: var(--text); }
+  .btn.sm { padding: 4px 8px; font-size: 11px; border-radius: 6px; }
+  .btn.active { background: rgba(56,189,248,0.18); border-color: var(--blue); color: #e0f2fe; }
+
+  #hitlBanner {
+    display: none; background: #451a03; color: #fde68a; border-bottom: 1px solid #b45309;
+    padding: 5px 14px; font-size: 12px; font-weight: 600; text-align: center; flex-shrink: 0;
+  }
+
+  /* 主工作区 */
+  .workspace { flex: 1; display: flex; min-height: 0; position: relative; }
+
+  /* 左侧精简侧边栏（支持一键折叠） */
+  aside.sidebar {
+    width: 336px;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    transition: width 0.2s ease;
+    overflow: hidden;
+  }
+  aside.sidebar.collapsed { width: 0; border-right: none; }
+
+  .seg-tabs {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    padding: 8px 10px; gap: 6px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(8, 13, 24, 0.55);
+  }
+  .seg-tab {
+    padding: 7px 4px; text-align: center; cursor: pointer;
+    font-weight: 600; font-size: 12px; color: var(--muted);
+    border-radius: 7px; transition: all 0.15s;
+  }
+  .seg-tab:hover { color: var(--text); background: rgba(148,163,184,0.08); }
+  .seg-tab.active { color: var(--blue); background: #153445; box-shadow: inset 0 -2px var(--blue); }
+
+  .tab-body {
+    flex: 1; overflow-y: auto; padding: 11px; display: none;
+    flex-direction: column; gap: 10px;
+  }
+  .tab-body.active { display: flex; }
+
+  /* 简洁卡片 & 可折叠高级抽屉 */
+  .card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 11px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .card-title {
+    flex-wrap:wrap; gap:6px; font-size: 13px; font-weight: 700; color: #e2e8f0;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  details.acc {
+    background: rgba(22, 32, 51, 0.65);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    flex-shrink: 0;
+  }
+  details.acc summary {
+    padding: 9px 11px; cursor: pointer; font-size: 12px; font-weight: 600;
+    color: #cbd5e1; list-style: none; display: flex; justify-content: space-between; align-items: center;
+    user-select: none;
+  }
+  details.acc summary::-webkit-details-marker { display: none; }
+  details.acc summary::after { content: "▸"; color: var(--muted); transition: transform 0.15s; }
+  details.acc[open] summary { border-bottom: 1px solid var(--border); color: var(--blue); }
+  details.acc[open] summary::after { transform: rotate(90deg); color: var(--blue); }
+  .acc-body { padding: 10px 11px; display: flex; flex-direction: column; gap: 8px; }
+
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .row > .grow { flex: 1; min-width: 0; }
+  .grid2 { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 5px; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+  label.field { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--muted); }
+  input[type="text"], input[type="number"], select {
+    background: #0b1220; border: 1px solid var(--border); color: var(--text);
+    padding: 6px 8px; border-radius: 6px; font-size: 12px; width: 100%;
+  }
+  input[type="range"] { width: 100%; accent-color: var(--blue); cursor: pointer; }
+  .hint { font-size: 11px; color: var(--muted); line-height: 1.45; }
+
+  /* 船队精简卡片 */
+  .boat-card {
+    background: #0b1220; border: 1px solid var(--border); border-left: 3px solid var(--blue);
+    border-radius: 8px; padding: 8px 9px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .boat-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 12px; }
+  .boat-meta { font-size: 11px; color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+  .drive-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; max-width: 210px; margin: 2px auto 0; }
+
+  /* 全幅战术地图与悬浮毛玻璃 HUD */
+  .map-wrap { flex: 1; position: relative; background: radial-gradient(ellipse at 50% 50%,#0e2c3d,#061321 82%); overflow: hidden; min-width: 0; }
+  #mapCanvas { width: 100%; height: 100%; display: block; cursor: grab; }
+  #mapCanvas:active { cursor: grabbing; }
+  #view3dWrap { position: absolute; inset: 0; display: none; background: #0b1628; z-index: 5; }
+  #view3dWrap.active { display: block; }
+
+  .glass-box {
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
+  }
+
+  /* 左上角精简关键指标 HUD */
+  .kpi-hud {
+    position: absolute; inset: 0 0 auto; z-index: 14; height:70px;
+    padding: 10px 18px; display:flex; gap:12px; align-items:center;
+    background:#0b1b29; border-bottom:1px solid var(--border);
+  }
+  .kpi-item { flex:1; display: flex; white-space:nowrap; flex-direction: column; gap: 1px; }
+  .kpi-k { font-size: 11px; color: var(--muted); }
+  .kpi-v { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  /* 顶部居中 2D / 3D 视图切换器 */
+  .view-switch {
+    position: absolute; top: 85px; left: 16px; z-index: 14;
+    padding: 4px; display: flex; gap: 4px; align-items: center;
+  }
+  .map-tools {
+    position: absolute; top: 85px; right: 16px; z-index: 14;
+    padding: 4px; display: flex; gap: 4px;
+  }
+
+  /* 3D 姿态角标 */
+  .hud3d {
+    position: absolute; top: 132px; left: 16px; z-index: 14;
+    padding: 7px 10px; font-size: 11px; font-family: ui-monospace, Menlo, monospace;
+    display: none; flex-direction: column; gap: 2px; pointer-events: none;
+  }
+  .hud3d.active { display: flex; }
+
+  /* 底部悬浮主控坞（替代厚重底栏，让地图面积最大化） */
+  .command-dock {
+    position:absolute; bottom:0; left:0; right:0; z-index:16;
+    background:#0b1b29; border-top:1px solid var(--border);
+    padding:10px 14px; display:flex; gap:7px; align-items:center; flex-wrap:wrap;
+  }
+  .command-dock .btn { min-height:34px; padding:6px 12px; font-size:12px; }
+  .status-chip {
+    font-size: 11px; color: #cbd5e1; min-width:50px;flex:1;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    cursor: pointer; padding: 4px 8px; border-radius: 6px; background: rgba(255,255,255,0.04);
+  }
+  .status-chip:hover { background: rgba(255,255,255,0.09); }
+
+  /* 事件日志弹出抽屉 */
+  .log-drawer {
+    position: absolute; bottom: 68px; right: 14px; width: 340px; max-height: 220px; z-index: 18;
+    padding: 8px 10px; display: none; flex-direction: column; gap: 5px;
+  }
+  .log-drawer.open { display: flex; }
+  .telem-drawer {
+    position: absolute; bottom: 68px; left: 14px; z-index: 16;
+    width: 340px; padding: 10px 12px; display: none; flex-direction: column; gap: 6px;
+  }
+  .telem-drawer.open { display: flex; }
+  .telem-legend { display: flex; gap: 10px; font-size: 10.5px; color: var(--muted); }
+  .telem-legend span { display: inline-flex; align-items: center; gap: 4px; }
+  .telem-dot { width: 8px; height: 3px; border-radius: 2px; display: inline-block; }
+  .boat-chips { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+  .boat-chip {
+    display: flex; align-items: center; justify-content: space-between; gap: 5px;
+    padding: 5px 8px; border-radius: 7px; border: 1px solid var(--border);
+    background: #0b1220; font-size: 11.5px; cursor: pointer; user-select: none; transition: all .15s;
+  }
+  .boat-chip.checked { border-color: var(--blue); background: rgba(56,189,248,0.14); color: #f8fafc; font-weight: 600; }
+  .stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  .step-pill {
+    text-align: center; font-size: 10.5px; padding: 4px 3px; border-radius: 6px;
+    background: #0b1220; border: 1px solid var(--border); color: var(--muted);
+  }
+  .step-pill.done { border-color: rgba(34,197,94,0.5); color: #86efac; background: rgba(34,197,94,0.1); }
+  .step-pill.now { border-color: var(--blue); color: #7dd3fc; background: rgba(56,189,248,0.15); font-weight: 600; }
+  .event-log {
+    overflow-y: auto; max-height: 175px; font-family: ui-monospace, Menlo, monospace; font-size: 11px;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .ev-warn { color: var(--amber); } .ev-error { color: var(--red); } .ev-info { color: #cbd5e1; }
+
+  /* 回放悬浮条 */
+  .replay-bar {
+    position: absolute; bottom: 68px; left: 50%; transform: translateX(-50%); z-index: 20;
+    padding: 8px 12px; border-color: var(--purple);
+    display: none; align-items: center; gap: 8px; min-width: 480px; max-width: 92%;
+  }
+  .replay-bar.active { display: flex; }
+
+  .record-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    padding: 7px 8px; background: #0b1220; border: 1px solid var(--border); border-radius: 7px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+  /* 弹窗与提示 */
+  .modal-bg {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.75); backdrop-filter: blur(4px);
+    display: none; align-items: center; justify-content: center; z-index: 99;
+  }
+  .modal-bg.open { display: flex; }
+  .modal-box {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    max-width: 92vw; max-height: 92vh; min-width: 440px; padding: 15px;
+    display: flex; flex-direction: column; gap: 10px; overflow: auto;
+  }
+  .modal-box img { max-width: 86vw; max-height: 78vh; border-radius: 8px; }
+  table.tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  table.tbl th, table.tbl td { border: 1px solid var(--border); padding: 6px 8px; text-align: center; }
+  table.tbl th { background: #0b1220; color: #cbd5e1; }
+  .toast {
+    position: fixed; top: 62px; right: 16px; background: rgba(15,23,42,0.96);
+    border: 1px solid var(--blue); color: var(--text); padding: 8px 14px; border-radius: 8px;
+    font-size: 12px; box-shadow: 0 10px 28px rgba(0,0,0,0.5); display: none; z-index: 80;
+  }
+  .h-left,.h-right {flex-shrink:0}
+  .h-mid,#missionTitle {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .h-mid {flex:1;justify-content:center}
+  .progress-wrap,.t-num {flex-shrink:0}
+  .brand {font-size:16px;margin-right:5px}
+  #panic {height:36px;letter-spacing:.6px;background:#c63040;border-color:#fa5864}
+  kbd {border:1px solid #ffffff66;padding:1px 4px;border-radius:4px}
+  .btn:disabled,.boat-chip[aria-disabled=true] {opacity:.42;cursor:not-allowed;pointer-events:none}
+  :focus-visible {outline:2px solid #73efff;outline-offset:2px}
+  .btn.primary {background:#164960;color:#d5f7ff;border-color:#276882}
+  .btn.primary:hover {background:#225f78}
+  .btn.success {background:#187055;border-color:#219a77}
+  .btn.success:hover {background:#208464}
+  .btn.warn {background:#523817;color:#ffc877;border-color:#845422}
+  .command-dock [data-action="launch"] {background:#5bdeed;color:#062233;border-color:#7af4ff}
+  .command-dock [data-action="launch"]:hover {background:#99f1fc}
+  .seg-tab,.boat-chip,.btn.sm {font-size:12px}
+  .btn.sm {min-height:28px}
+  .card,details.acc {flex-shrink:0}
+  .card .row > select,.grid2 > select, .grid3 > select {min-width:0}
+  .boat-chip i {margin-right:5px}
+  .card {gap:10px;padding:12px}
+  .boat-chip {padding:8px}
+  .boat-chip.checked {background:#103543;border-color:#338197}
+  .hint {line-height:1.6}
+  .toast {z-index:120}
+  #fleetStrip {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;position:absolute;bottom:68px;left:14px;right:14px;z-index:12}
+  .ship {min-width:0;border:1px solid var(--border);background:var(--glass);border-radius:9px;color:var(--text);text-align:left;
+    padding:10px 12px;cursor:pointer;font-size:12px;font-variant-numeric:tabular-nums}
+  .ship:hover {border-color:var(--boat)}
+  .ship b {display:flex;align-items:center;gap:6px}
+  .ship b:before {content:"";background:var(--boat);width:9px;height:9px;border-radius:50%}
+  .ship small {font-size:10px;color:#9cb3c7}
+  .ship em {font-size:11px;margin-left:auto;color:#6ee7b7;font-style:normal}
+  .ship.problem em,.warn-text {color:#ffc978!important}
+  .ship span {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-top:7px;color:#b9cada}
+  .ship.inactive {opacity:.65}
+  #alertLine {position:absolute;z-index:17;top:131px;left:50%;transform:translateX(-50%);color:#ffda96;background:#352618ed;
+    padding:8px 13px;border-radius:6px;border:1px solid #8c5b22;max-width:80%;text-align:center}
+  #alertLine.urgent {background:#501821;color:#ffe7e7;border-color:#d64b60}
+  .north {position:absolute;top:147px;right:24px;font:600 11px monospace;text-align:center;color:#b8ddea;pointer-events:none}
+  .north svg {display:block;width:21px;margin-top:3px}
+  body.stale #fleetStrip,body.stale .kpi-hud,body.stale #mapCanvas,body.stale #view3dWrap {opacity:.42}
+  body.replaying #fleetStrip,body.replaying .kpi-hud,body.replaying .command-dock {visibility:hidden}
+  .replay-bar {bottom:18px;min-width:min(480px,95%)}
+  .replay-bar.active {border-color:#af8bff}
+  .log-drawer,.telem-drawer {bottom:146px}
+  .log-drawer {width:min(390px,95%)}
+  #eventLog {line-height:1.55}
+  .btn.scene {background:#112030;border-color:#2b4254;color:#c2d4e1}
+  .btn.scene.chosen {color:#83f1ff;border-color:#2ba7bd;background:#0d3947}
+  .sim-action {font-size:11px}
+  @media(max-width:1250px){
+    .h-mid .progress-wrap,#missionTitle {display:none}
+    .command-dock .btn {padding:5px 7px}
+    .kpi-hud {gap:8px;padding:8px 12px}
+    .ship {padding:8px}.ship small {display:none}
+    .kpi-item:nth-child(5){display:none}
+    .map-tools {gap:0}
+  }
+  @media(max-width:1030px){
+    .h-mid,.brand svg,.north {display:none}
+    .brand {font-size:14px}.h-left,.h-right {gap:4px}
+    .command-dock {gap:5px;padding:8px}.status-chip {flex-basis:100%;text-align:center}
+    #fleetStrip {bottom:86px;gap:4px;left:8px;right:8px}
+    .map-tools {top:132px;right:10px;flex-direction:column}
+    .ship {font-size:11px}.ship b {gap:4px}.ship em {font-size:10px}
+    .ship span {font-size:10px}
+    #gpsHealthBadge {display:none}
+    .kpi-v {font-size:15px}
+    .view-switch {left:10px}
+  }
+  @media(max-width:900px){
+    aside.sidebar {transition:none;position:absolute;inset:0 auto 0 0;z-index:25;width:min(336px,90vw);box-shadow:8px 10px 32px #0006}
+    #gfBadge,#btnVoice,.brand {display:none}
+    header {padding:0 6px;gap:4px}
+    #panic {padding:4px 8px}
+    #panic kbd {display:none}
+  }
+  @media(max-width:600px){
+    #stateBadge,.kpi-item:nth-child(3),#auditBadge {display:none!important}
+    #fleetStrip {grid-template-columns:repeat(2,minmax(0,1fr));bottom:115px}
+    .ship {padding:6px}.ship span {margin-top:3px}
+    .command-dock .btn {flex:1;padding:4px;font-size:11px;min-height:28px}
+    .command-dock {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+    .command-dock .status-chip {grid-column:1/-1}
+    .command-dock [data-action="stop"] {grid-column:span 2}
+    .kpi-hud {gap:5px;padding:6px 8px}
+    #modeBadge {padding:3px 5px;font-size:10px}
+    #panic {font-size:12px;padding:4px 7px}
+    .view-switch {max-width:calc(100% - 20px);overflow-x:auto}
+    #cam3dBtns {flex-shrink:0}
+    .modal-box {min-width:90vw}
+    #linkState {font-size:10px;padding:4px}
+    #linkState.ok {font-size:0}
+    #linkState.ok::after {content:"● 在线";font-size:10px}
+    #alertLine {top:126px;left:8px;transform:none;max-width:70%;font-size:11px}
+    .map-tools {right:5px}
+  }
+  @media(max-width:365px){
+    #linkState {display:none}
+    .command-dock .btn {padding:3px 1px}
+  }
+  body.route-editing #boatSelection,body.route-editing .stepper,
+  body.route-loaded #formationControls,body.route-loaded #formationTransform {display:none}
+  body.route-editing #mapCanvas {touch-action:none}
+  #routeCard [hidden] {display:none!important}
+  #routePanel {display:grid;gap:9px}
+  #routeTabs {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+  #routeTabs button {display:grid;gap:3px;padding:6px 2px;border-bottom:2px solid var(--boat)}
+  #routeTabs small {font-weight:400;color:var(--muted)}
+  #routeTabs [aria-pressed=true] {border-color:var(--boat);background:color-mix(in srgb,var(--boat) 16%,var(--surface))}
+  #routeResult {border-left:3px solid var(--muted);padding:5px 8px;background:#091727;line-height:1.6;font-size:12px}
+  #routeResult.ok {color:#6ee7b7;border-color:currentColor}
+  #routeResult.err {color:#fda4af;border-color:currentColor}
+  #routeSpeed {width:70px}
+  #routeCard.editing {border-color:#38bdf8}
+  #routeHint {font-variant-numeric:tabular-nums}
+</style>
+<link rel="stylesheet" href="/static/site_editor.css">
+</head>
+<body>
+
+<header>
+  <div class="h-left">
+    <button class="btn sm ghost" title="展开/收起侧边栏" onclick="toggleSidebar()">☰</button>
+    <div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2l6 15-6-3-6 3zM7 13l5 13-5-2-5 2zm18 0 5 13-5-2-5 2z" fill="#56d7ec"/><path d="M3 29h26" stroke="#56d7ec" stroke-width="2"/></svg>无人船编队</div>
+    <span id="modeBadge" class="pill">等待连接</span>
+    <span id="stateBadge" class="pill">—</span>
+    <span id="gfBadge" class="pill">围栏待检查</span>
+  </div>
+  <div class="h-mid">
+    <span id="missionTitle" style="color:var(--muted);font-size:12px;">—</span>
+    <span id="timeDisplay" class="t-num">—</span>
+    <div class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
+    <span id="recBadge" class="pill err" style="display:none;">● REC</span>
+  </div>
+  <div class="h-right">
+    <span id="linkState" class="pill warn">正在连接</span>
+    <button id="btnVoice" class="btn sm active" onclick="toggleVoice()">语音</button>
+    <button class="btn sm primary" onclick="openPreflightModal()">起航体检</button>
+    <button id="panic" class="btn danger" title="快捷键 Esc 一键急停" onclick="apiPost('/api/mission/emergency_hold')">■ 全队急停 <kbd>Esc</kbd></button>
+  </div>
+</header>
+
+<div id="hitlBanner">
+  HITL 硬件在环模式：室内联调请务必确认 4 艘船电调主动力电已断开（仅留 Jetson + 飞控 5V/USB 供电），防止螺旋桨空转！
+</div>
+
+<div class="workspace">
+  <!-- 左侧：精简 3 标签 + 可折叠高级面板 -->
+  <aside id="sidebar" class="sidebar">
+    <section id="sitePanel" aria-label="场地编辑">
+      <div class="card-title"><span>编辑场地</span><button class="btn sm ghost" id="siteCancel">退出编辑</button></div>
+      <div class="card">
+        <div class="card-title">定位场地<span class="pill" id="siteMode"></span></div>
+        <button class="btn primary" id="siteReference">步道旁水道 · 截图估算</button>
+        <div class="grid2">
+          <button class="btn sm" id="siteRestore">载入草稿</button>
+          <button class="btn sm" id="siteReset">重置预览</button>
+        </div>
+        <div id="sitePosition" class="hint"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">矩形围栏 <span id="siteArea"></span></div>
+        <div class="grid2">
+          <label class="field">长（米）<input id="siteLength" type="number" min="3" max="1000" step="0.1" required></label>
+          <label class="field">宽（米）<input id="siteWidth" type="number" min="3" max="1000" step="0.1" required></label>
+          <label class="field">方向（°）<input id="siteAngle" type="number" min="-180" max="180" step="0.1" required></label>
+          <label class="field">边距（米）<input id="siteMargin" type="number" min="0" step="0.05" required></label>
+        </div>
+        <input type="range" id="siteRotate" min="-180" max="180" step=".1" aria-label="旋转围栏">
+        <div class="hint">正东 0°，正北 90°。改变长宽只调整围栏。</div>
+        <div class="grid2">
+          <button class="btn sm" id="sitePreset">25 × 8 米</button>
+          <button class="btn sm" id="siteFlip">调换起终点</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">航迹校验<span id="siteCount" class="hint"></span></div>
+        <div id="siteCheck" role="status"></div>
+        <div id="siteInner" class="hint"></div>
+        <div class="hint">余量按船位中心到内圈计算，不含定位漂移、船体和岸边障碍。卫星图仅供规划。</div>
+      </div>
+      <div id="siteActions">
+        <label id="siteConfirm" hidden><input type="checkbox" id="siteVerified"> 已现场核对定位、岸线与通航范围，确认替换当前实船围栏</label>
+        <button class="btn" id="siteSave">存为草稿</button>
+        <button class="btn primary" id="siteApply">应用围栏</button>
+      </div>
+    </section>
+    <div class="seg-tabs">
+      <div class="seg-tab active" onclick="switchTab('mission', this)">任务</div>
+      <div class="seg-tab" onclick="switchTab('fleet', this)">船队</div>
+      <div class="seg-tab" onclick="switchTab('records', this)">记录</div>
+    </div>
+
+    <!-- TAB 1: 任务与围栏（核心主流程默认展开，高级调参折叠收纳） -->
+    <div id="tab-mission" class="tab-body active">
+      <!-- 室外 4 步清晰向导进度条 -->
+      <div class="stepper">
+        <div id="stp1" class="step-pill now">① 勾船</div>
+        <div id="stp2" class="step-pill">② 标围栏</div>
+        <div id="stp3" class="step-pill">③ 集结</div>
+        <div id="stp4" class="step-pill">④ 启动</div>
+      </div>
+
+      <!-- 自由勾选参与船只 (任意 1/2/3/4 条船组合) -->
+      <div class="card" id="boatSelection">
+        <div class="card-title">
+          <span>参与船只</span>
+          <button class="btn sm primary" onclick="selectOnlineBoats()">选用在线船</button>
+        </div>
+        <div class="boat-chips">
+          <div id="chip_usv0" class="boat-chip" onclick="toggleBoatChip('usv0')"><span><i id="dot_usv0" class="dot" style="background:#64748b;"></i> 1号 (usv0)</span><span id="chk_usv0"></span></div>
+          <div id="chip_usv1" class="boat-chip" onclick="toggleBoatChip('usv1')"><span><i id="dot_usv1" class="dot" style="background:#64748b;"></i> 3号 (usv1)</span><span id="chk_usv1"></span></div>
+          <div id="chip_usv2" class="boat-chip" onclick="toggleBoatChip('usv2')"><span><i id="dot_usv2" class="dot" style="background:#64748b;"></i> 4号 (usv2)</span><span id="chk_usv2"></span></div>
+          <div id="chip_usv3" class="boat-chip" onclick="toggleBoatChip('usv3')"><span><i id="dot_usv3" class="dot" style="background:#64748b;"></i> 2号 (usv3)</span><span id="chk_usv3"></span></div>
+        </div>
+        <div class="row">
+          <span id="selBoatsHint" class="hint grow">当前编队船: --</span>
+          <button class="btn sm success" onclick="applyBoatSelection()">应用选择</button>
+        </div>
+      </div>
+
+      <section id="routeCard" class="card">
+        <div class="card-title">
+          <span>分船航线</span>
+          <button id="routeOpen" class="btn sm primary">地图规划</button>
+          <button id="routeCancel" class="btn sm ghost" hidden>取消编辑</button>
+        </div>
+        <div id="routeSummary" class="hint">1–4 艘 · 各选起点与航点，检查通过后统一启动</div>
+        <div id="routePanel" hidden>
+          <div id="routeTabs" aria-label="选择要画航线的船"></div>
+          <div class="row">
+            <button class="btn sm grow" id="routeStart">重选起点</button>
+            <button class="btn sm grow" id="routeHere">用当前船位</button>
+          </div>
+          <div class="row">
+            <label for="routeSpeed">航速</label>
+            <input id="routeSpeed" type="number" min="0.2" step="0.05" value="0.65">
+            <span class="hint">m/s</span>
+            <button id="routeUndo" class="btn sm grow">撤销</button>
+            <button id="routeClear" class="btn sm grow">清空本船</button>
+          </div>
+          <div class="hint" id="routeHint"></div>
+          <div id="routeResult" role="status" aria-live="polite"></div>
+          <button id="routeApply" class="btn success" disabled>应用航线</button>
+          <span class="hint">只派有航线的船。先到的船在终点等候。应用后另行集结、启动。</span>
+        </div>
+      </section>
+
+      <div class="card">
+        <div class="card-title"><span>轨迹场景 · 5 × 25 m</span></div>
+        <div class="grid2">
+          <button class="btn sm success" onclick="loadBundled('5x25_s1')">S1 正面对遇</button>
+          <button class="btn sm primary" onclick="loadBundled('5x25_s2')">S2 右舷斜切</button>
+          <button class="btn sm primary" onclick="loadBundled('5x25_s3')">S3 蛇形穿插</button>
+          <button class="btn sm" onclick="loadBundled('5x25_nom')">3船纯螺旋标定</button>
+        </div>
+      </div>
+      <details class="acc">
+        <summary>单船、双船与其他预设</summary>
+        <div class="acc-body">
+        <div class="grid3">
+          <button class="btn sm ghost" onclick="loadBundled('60s')">大湖 60 s</button>
+          <button class="btn sm ghost" onclick="loadBundled('5hz')">40 s · 5 Hz</button>
+          <button class="btn sm ghost" onclick="loadBundled('20hz')">40 s · 20 Hz</button>
+        </div>
+        <div style="border-top:1px solid rgba(148,163,184,0.14);padding-top:7px;display:flex;flex-direction:column;gap:6px;">
+          <div class="hint" style="color:var(--green);font-weight:600;">双船试航 · 仅控制选中的两船</div>
+          <div class="grid2">
+            <select id="dualBoatA">
+              <option value="usv1" selected>领航: usv1 (3号船)</option>
+              <option value="usv3">领航: usv3 (2号船)</option>
+              <option value="usv0">领航: usv0 (1号船)</option>
+              <option value="usv2">领航: usv2 (4号船)</option>
+            </select>
+            <select id="dualBoatB">
+              <option value="usv3" selected>僚船: usv3 (2号船)</option>
+              <option value="usv1">僚船: usv1 (3号船)</option>
+              <option value="usv0">僚船: usv0 (1号船)</option>
+              <option value="usv2">僚船: usv2 (4号船)</option>
+            </select>
+          </div>
+          <div class="row">
+            <select id="dualPreset" class="grow">
+              <option value="dual_line_astern">双船纵队跟随（首测最稳）</option>
+              <option value="dual_line_abreast">双船横队并进</option>
+              <option value="dual_rect">双船矩形编队巡逻</option>
+              <option value="dual_helix">双船双螺旋旋转（5×25m验证）</option>
+              <option value="dual_circle">双船共圆绕飞</option>
+            </select>
+            <input type="number" id="dualSpacing" value="2.6" step="0.2" min="1.5" max="8" style="width:52px;" title="双船间距(m)" />
+            <button class="btn sm success" onclick="applyDualPreset()">应用</button>
+          </div>
+        </div>
+        <div class="row">
+          <select id="formationPreset" class="grow">
+            <option value="helical_3plus1">预设: 旋转等边三角形螺旋</option>
+            <option value="triangle_line">预设: 等边三角形直线巡航</option>
+            <option value="triangle_rect">预设: 等边三角形矩形巡逻</option>
+            <option value="line_abreast">预设: 三船横队并进</option>
+            <option value="line_astern">预设: 三船纵队跟随</option>
+            <option value="wedge">预设: 人字楔形编队</option>
+            <option value="circle_orbit">预设: 三船共圆绕飞</option>
+          </select>
+          <button class="btn sm primary" onclick="applyFormationPreset()">应用</button>
+        </div>
+        <div class="grid2">
+          <select id="singleBoatId">
+            <option value="usv0">单船: usv0 (1号)</option>
+            <option value="usv1">单船: usv1 (3号)</option>
+            <option value="usv2">单船: usv2 (4号)</option>
+            <option value="usv3">单船: usv3 (2号)</option>
+          </select>
+          <select id="singlePreset">
+            <option value="rectangle">矩形巡航</option>
+            <option value="circle">圆形巡航</option>
+            <option value="figure8">8 字形</option>
+            <option value="line">直线巡航</option>
+          </select>
+        </div>
+        <div class="grid2">
+          <button class="btn sm" onclick="applySinglePreset()">生成单船轨迹</button>
+          <button id="btnDrawWp" class="btn sm">地图点选航点</button>
+        </div>
+        </div>
+      </details>
+
+      <div class="card">
+        <div class="card-title">
+          <span>电子围栏与标定</span>
+          <div class="row" style="gap:3px;">
+            <button class="btn sm primary" onclick="apiPost('/api/geofence/preset_5x25m',{width_m:5,length_m:25,margin_m:0.5}).then(()=>setTimeout(autoView,250))">5×25</button>
+            <button class="btn sm warn" title="仅在现场水域足够宽时使用" onclick="apiPost('/api/geofence/preset_5x25m',{width_m:10,length_m:25,margin_m:0.8}).then(()=>setTimeout(autoView,250))">10×25</button>
+            <button class="btn sm ghost" onclick="apiPost('/api/geofence/clear')">清除</button>
+          </div>
+        </div>
+        <div class="grid2">
+          <button class="btn primary" id="siteOpen" onclick="siteEditor.open()">地图编辑围栏</button>
+          <button class="btn" id="siteWater" onclick="siteEditor.open(true)">预览步道水道</button>
+        </div>
+        <div class="row">
+          <select class="grow" id="teachBoatId">
+            <option value="usv0">示教船: usv0 (1号)</option>
+            <option value="usv1">示教船: usv1 (3号)</option>
+            <option value="usv2">示教船: usv2 (4号)</option>
+            <option value="usv3">示教船: usv3 (2号)</option>
+          </select>
+          <label class="row"><span class="hint">标定宽度</span><input id="fieldWidth" required type="number" value="8" min="3" max="1000" step="0.1" style="width:58px;">m</label>
+        </div>
+        <div class="row">
+          <div class="row"><span class="hint">围栏边距</span><input type="number" id="gfMargin" value="0.5" step="0.1" min="0" style="width:66px;" onchange="updateGfConfig()" /><span class="hint">m</span></div>
+        </div>
+        <div class="grid2">
+          <button class="btn sm primary" title="把示教船开到水域起点后点击，设为 ENU 原点 A" onclick="twoPointSite('mark_a')">1.标起点 A</button>
+          <button class="btn sm success" title="沿安全水道开约 25m 到终点后点击，按选定宽度生成围栏并对齐轨迹" onclick="twoPointSite('mark_b')">2.标终点 B 定场地</button>
+        </div>
+        <div class="grid3">
+          <button class="btn sm" onclick="startTeachGeofence()">▶ 跑圈示教</button>
+          <button class="btn sm success" onclick="finishTeachGeofence()">生成围栏</button>
+          <button class="btn sm warn" onclick="autoFitGeofence()">适配围栏</button>
+        </div>
+        <div class="row">
+          <button class="btn sm ghost grow" title="以1号船当前GPS为原点、船头朝向为25m长边，一键同步旋转围栏与轨迹" onclick="alignSiteBoat()">按船头对齐</button>
+          <input type="number" id="siteAzDeg" value="0" step="5" style="width:54px;" title="场地长边方位角(0°=东,90°=北)" />
+          <button class="btn sm" onclick="alignSiteAzimuth()">转角°</button>
+        </div>
+        <div id="teachInfo" class="hint">未启用围栏（可用两点定场地或单船跑圈自动生成）</div>
+        <div id="fieldGuideHint" class="hint" style="color:var(--blue);font-weight:600;">下一步：确认围栏 → 点「集结」→ 点「▶ 启动」</div>
+        <div id="fitStatus" class="hint" style="display:none;"></div>
+      </div>
+
+      <div class="card" id="formationControls">
+        <div class="card-title"><span>3. 航行中动态变队形</span><span id="morphStatus" class="hint">nominal</span></div>
+        <div class="grid4">
+          <button class="btn sm" onclick="reconfig('nominal')">原轨迹</button>
+          <button class="btn sm primary" onclick="reconfig('triangle')">三角形</button>
+          <button class="btn sm primary" onclick="reconfig('line_astern')">纵队</button>
+          <button class="btn sm primary" onclick="reconfig('wedge')">楔形</button>
+        </div>
+        <div class="row">
+          <span class="hint">队形倍率 <b id="lblMorphRad">1.00x</b></span>
+          <input type="range" id="morphRad" class="grow" min="0.6" max="1.8" step="0.05" value="1.0" oninput="el('lblMorphRad').textContent=parseFloat(this.value).toFixed(2)+'x'" />
+          <input type="hidden" id="morphTrans" value="4.0" />
+        </div>
+      </div>
+
+      <!-- 以下高级选项默认折叠，按需点开 -->
+      <details class="acc" id="formationTransform">
+        <summary>轨迹范围截取与缩放微调</summary>
+        <div class="acc-body">
+          <div class="grid2">
+            <label class="field">起始时间 (s)<input type="number" id="tfTStart" step="1" value="0" onchange="applyTransform()" /></label>
+            <label class="field">结束时间 (s)<input type="number" id="tfTEnd" step="1" value="40" onchange="applyTransform()" /></label>
+          </div>
+          <label class="field">路径长度缩放: <b id="lblLenScale">1.00x</b>
+            <input type="range" id="tfLenScale" min="0.1" max="2.0" step="0.02" value="1.0" oninput="syncRangeLabels(); applyTransform()" />
+          </label>
+          <label class="field">队形半径缩放: <b id="lblRadScale">1.00x</b>
+            <input type="range" id="tfRadScale" min="0.1" max="2.0" step="0.02" value="1.0" oninput="syncRangeLabels(); applyTransform()" />
+          </label>
+          <label class="field">整体旋转: <b id="lblRot">0°</b>
+            <input type="range" id="tfRot" min="-180" max="180" step="1" value="0" oninput="syncRangeLabels(); applyTransform()" />
+          </label>
+          <div class="grid2">
+            <label class="field">东向平移 (m)<input type="number" id="tfOffE" step="1" value="0" onchange="applyTransform()" /></label>
+            <label class="field">北向平移 (m)<input type="number" id="tfOffN" step="1" value="0" onchange="applyTransform()" /></label>
+          </div>
+          <label class="field">执行速度倍率: <b id="lblTimeScale">1.00x</b>
+            <input type="range" id="tfTimeScale" min="0.4" max="2.0" step="0.05" value="1.0" oninput="syncRangeLabels(); applyTransform()" />
+          </label>
+          <div class="row">
+            <label style="font-size:11px;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="fitRotate" checked />适配允许旋转</label>
+            <label style="font-size:11px;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="fitScale" checked />允许缩放</label>
+            <button class="btn sm grow" onclick="resetTransform()">重置变换</button>
+          </div>
+        </div>
+      </details>
+
+      <details class="acc">
+        <summary>对抗模式、跟踪策略与自定义浮标</summary>
+        <div class="acc-body">
+          <label class="field">对抗场景
+            <select id="intruderMode" onchange="applyTransform()">
+              <option value="csv_direct">csv_direct (60s 自带对角入侵船)</option>
+              <option value="intruder_plus_buoy">intruder_plus_buoy (对遇+北浮标)</option>
+              <option value="head_on">head_on (正面对遇)</option>
+              <option value="starboard_crossing">starboard_crossing (右舷交叉)</option>
+              <option value="port_oblique">port_oblique (左舷斜穿)</option>
+              <option value="none">none (无入侵船)</option>
+            </select>
+          </label>
+          <label class="field">60s 跟踪模式
+            <select id="trackingMode" onchange="applyTransform()">
+              <option value="preplanned_track" selected>preplanned_track (严格复现标准轨迹)</option>
+              <option value="online_avoid">online_avoid (标称螺旋 + 在线避障)</option>
+            </select>
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer;">
+            <input type="checkbox" id="southBuoyChk" onchange="applyTransform()" />启用南侧可选浮标
+          </label>
+          <div class="row">
+            <button class="btn primary grow" id="applyTF" onclick="commitTransform()" disabled>应用轨迹调整</button>
+            <button class="btn" onclick="discardTransform()">撤销调整</button>
+          </div>
+          <div class="grid2">
+            <label class="field">新浮标半径(m)<input type="number" id="newBuoyRad" value="0.8" step="0.1" /></label>
+            <label class="field">安全缓冲(m)<input type="number" id="newBuoyBuf" value="0.6" step="0.1" /></label>
+          </div>
+          <div class="grid3">
+            <button id="btnAddBuoy" class="btn sm primary" onclick="toggleDrawMode('add_buoy')">放浮标</button>
+            <button id="btnDragBuoy" class="btn sm warn" onclick="toggleDrawMode('drag_buoy')">拖浮标</button>
+            <button class="btn sm danger" onclick="apiPost('/api/buoys/clear')">清空</button>
+          </div>
+          <div id="buoyList" class="hint"></div>
+        </div>
+      </details>
+
+      <details class="acc">
+        <summary>手绘/矩形围栏 &amp; 上传 CSV/YAML</summary>
+        <div class="acc-body">
+          <div class="grid2">
+            <label class="field">矩形中心E/N<input type="number" id="gfRectE" value="12.5" step="0.5" /></label>
+            <label class="field">N (m)<input type="number" id="gfRectN" value="0" step="0.5" /></label>
+            <label class="field">宽 W (m)<input type="number" id="gfRectW" value="25" step="1" /></label>
+            <label class="field">高 H (m)<input type="number" id="gfRectH" value="5" step="0.5" /></label>
+          </div>
+          <div class="grid3">
+            <button class="btn sm" onclick="createRectGeofence()">矩形围栏</button>
+            <button id="btnDrawGf" class="btn sm" onclick="toggleDrawMode('geofence')">手绘</button>
+            <button class="btn sm" onclick="toggleGeofenceEnabled()">启/停用</button>
+          </div>
+          <div id="drawGfBar" class="row" style="display:none;">
+            <span class="hint grow" id="drawGfHint">顶点: 0</span>
+            <button class="btn sm success" onclick="finishDrawGeofence()">生成</button>
+            <button class="btn sm" onclick="cancelDrawMode()">取消</button>
+          </div>
+          <div class="row">
+            <input type="file" id="gfCsvInput" accept=".csv" class="grow" style="font-size:11px;" />
+            <button class="btn sm" onclick="uploadGfCsv()">CSV作围栏</button>
+          </div>
+          <div class="grid2">
+            <select id="uploadCsvMode"><option value="auto">轨迹CSV: 自动</option><option value="formation">编队轨迹</option><option value="single">单船轨迹</option></select>
+            <select id="uploadTargetBoat"><option value="usv0">usv0</option><option value="usv1">usv1</option><option value="usv2">usv2</option></select>
+          </div>
+          <div class="row">
+            <input type="file" id="csvFileInput" accept=".csv" class="grow" style="font-size:11px;" />
+            <button class="btn sm primary" onclick="uploadCsv()">传轨迹CSV</button>
+          </div>
+          <div class="row">
+            <input type="file" id="yamlFileInput" accept=".yaml,.yml" class="grow" style="font-size:11px;" />
+            <button class="btn sm primary" onclick="uploadYaml()">传障碍YAML</button>
+          </div>
+        </div>
+      </details>
+
+      <details class="acc">
+        <summary>卫星底图 &amp; 湖区离线缓存</summary>
+        <div class="acc-body">
+          <div class="grid2">
+            <select id="basemapSrc" onchange="onBasemapChange()">
+              <option value="none">纯深色战术网格</option>
+              <option value="esri_sat">Esri 卫星影像</option>
+              <option value="gaode_sat">高德卫星影像</option>
+              <option value="osm">OSM 电子地图</option>
+            </select>
+            <div class="row"><span class="hint" id="lblMapAlpha">65%</span><input type="range" id="basemapAlpha" class="grow" min="0.15" max="1" step="0.05" value="0.65" oninput="el('lblMapAlpha').textContent=Math.round(this.value*100)+'%'" /></div>
+          </div>
+          <button class="btn sm primary" onclick="prefetchTiles()">预缓存当前湖区瓦片 (Z16~18)</button>
+          <div id="tileStats" class="hint">本地瓦片缓存: --</div>
+        </div>
+      </details>
+    </div>
+
+    <!-- TAB 2: 船队状态、遥控与调参 -->
+    <div id="tab-fleet" class="tab-body">
+      <div id="realOriginCard" class="card" style="display:none;">
+        <div class="card-title"><span>实船湖面 ENU 原点校准</span></div>
+        <div class="grid3">
+          <button class="btn sm primary" onclick="apiPost('/api/origin', {boat_id:'usv0'})">1号船原点</button>
+          <button class="btn sm primary" onclick="apiPost('/api/origin', {boat_id:'usv1'})">3号船原点</button>
+          <button class="btn sm primary" onclick="apiPost('/api/origin', {boat_id:'usv3'})">2号船原点</button>
+        </div>
+      </div>
+
+      <div id="simRcQuick" class="row" style="display:none;">
+        <button class="btn sm success grow" onclick="simRc('all', 1951, 1051)">全船 GUIDED+解锁</button>
+        <button class="btn sm warn" onclick="simRc('all', 1501, null)">全手动</button>
+        <button class="btn sm danger" onclick="simRc('all', null, 1951)">全上锁</button>
+      </div>
+
+      <div id="boatCards" style="display:flex;flex-direction:column;gap:7px;"></div>
+
+      <div id="qgcCard" class="card">
+        <div class="card-title"><span>QGC 单船一键桥接 (127.0.0.1:14550)</span><span id="qgcStatus" class="hint">关闭</span></div>
+        <div class="grid3">
+          <button id="qgcBtn_none" class="btn sm" onclick="selectQgc('none')">关闭</button>
+          <button id="qgcBtn_usv0" class="btn sm" onclick="selectQgc('usv0')">1号(usv0)</button>
+          <button id="qgcBtn_usv1" class="btn sm" onclick="selectQgc('usv1')">3号(usv1)</button>
+        </div>
+        <div class="grid2">
+          <button id="qgcBtn_usv2" class="btn sm" onclick="selectQgc('usv2')">4号(usv2)</button>
+          <button id="qgcBtn_usv3" class="btn sm" onclick="selectQgc('usv3')">2号(usv3)</button>
+        </div>
+        <div id="qgcHint" class="hint">点选任意船后打开 Mac 版 QGroundControl，自动免配置接入该船飞控（互不冲突）。</div>
+      </div>
+
+      <details id="simStickAcc" class="acc">
+        <summary>仿真单船手动驾驶摇杆（示教围栏）</summary>
+        <div class="acc-body">
+          <div class="row">
+            <select id="driveBoatId" class="grow">
+              <option value="usv0">驾驶 usv0 (1号船)</option>
+              <option value="usv1">驾驶 usv1 (3号船)</option>
+              <option value="usv2">驾驶 usv2 (4号船)</option>
+              <option value="usv3">驾驶 usv3 (2号船)</option>
+            </select>
+            <button class="btn sm warn" onclick="simRc(el('driveBoatId').value, 1501, 1051)">切手动档</button>
+          </div>
+          <div class="drive-pad">
+            <div></div><button class="btn sm" onmousedown="setStick(0.85,0)" onmouseup="setStick(0,0)" onmouseleave="setStick(0,0)">▲ 前进</button><div></div>
+            <button class="btn sm" onmousedown="setStick(0.55,-0.85)" onmouseup="setStick(0,0)" onmouseleave="setStick(0,0)">◀ 左转</button>
+            <button class="btn sm danger" onclick="setStick(0,0)">■ 停</button>
+            <button class="btn sm" onmousedown="setStick(0.55,0.85)" onmouseup="setStick(0,0)" onmouseleave="setStick(0,0)">右转 ▶</button>
+            <div></div><button class="btn sm" onmousedown="setStick(-0.5,0)" onmouseup="setStick(0,0)" onmouseleave="setStick(0,0)">▼ 后退</button><div></div>
+          </div>
+        </div>
+      </details>
+
+      <details id="hydroEnvAcc" class="acc">
+        <summary>湖面风浪海况 &amp; 扰动压测</summary>
+        <div class="acc-body">
+          <div class="grid2">
+            <button class="btn sm success" onclick="setSeaState('calm')">镜面湖 (0.02m)</button>
+            <button class="btn sm primary" onclick="setSeaState('light')">湖面微风 (0.06m)</button>
+            <button class="btn sm warn" onclick="setSeaState('moderate')">阵风波浪 (0.15m)</button>
+            <button class="btn sm danger" onclick="setSeaState('rough')">极限压测 (0.30m)</button>
+          </div>
+          <label class="field">有效波高 Hs: <b id="lblWaveH">0.03 m</b>
+            <input type="range" id="hWaveH" min="0" max="0.5" step="0.01" value="0.03" oninput="el('lblWaveH').textContent=parseFloat(this.value).toFixed(2)+' m'" onchange="applyHydroEnv()" />
+          </label>
+          <div class="grid2">
+            <label class="field">风速 (m/s)<input type="number" id="hWind" value="0.6" step="0.2" onchange="applyHydroEnv()" /></label>
+            <label class="field">浪向 (deg)<input type="number" id="hWaveDir" value="55" step="15" onchange="applyHydroEnv()" /></label>
+          </div>
+          <div id="simDistInner">
+            <div class="grid2" style="margin-top:4px;">
+              <label class="field">东/北水流 (m/s)<input type="number" id="dCurE" value="0" step="0.05" onchange="applyDisturbances()" /></label>
+              <label class="field">北向水流<input type="number" id="dCurN" value="0" step="0.05" onchange="applyDisturbances()" /></label>
+              <label class="field">GPS噪声(m)<input type="number" id="dGps" value="0.02" step="0.05" onchange="applyDisturbances()" /></label>
+              <label class="field">延迟(ms)/丢包%<input type="number" id="dDelay" value="0" step="20" onchange="applyDisturbances()" /></label>
+            </div>
+            <div class="row" style="margin-top:6px;">
+              <input type="number" id="dLoss" value="0" step="5" style="width:66px;" onchange="applyDisturbances()" />
+              <button class="btn sm" onclick="resetDisturbances()">清零</button>
+              <button class="btn sm warn" onclick="apiPost('/api/sim/battery', {boat_id:'usv2', voltage:9.6})">测低电</button>
+              <button class="btn sm" onclick="apiPost('/api/sim/battery', {boat_id:'all', voltage:12.4})">满电</button>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <details class="acc">
+        <summary>控制/避障参数热调 &amp; 容错策略</summary>
+        <div class="acc-body">
+          <div class="grid2">
+            <label class="field">故障容错策略
+              <select id="pFaultPolicy" onchange="applyCtrlParams()">
+                <option value="fleet_hold">全队急停 HOLD</option>
+                <option value="single_hold_degrade">单船降级隔离</option>
+              </select>
+            </label>
+            <label class="field">低电保护 (V)<input type="number" id="pLowBat" value="10.0" step="0.2" onchange="applyCtrlParams()" /></label>
+          </div>
+          <label class="field">位置增益 kp_pos: <b id="lblKp">0.95</b>
+            <input type="range" id="pKp" min="0.3" max="2.2" step="0.05" value="0.95" oninput="el('lblKp').textContent=parseFloat(this.value).toFixed(2)" onchange="applyCtrlParams()" />
+          </label>
+          <label class="field">前瞻时间: <b id="lblLook">1.00s</b>
+            <input type="range" id="pLook" min="0.4" max="2.5" step="0.05" value="1.0" oninput="el('lblLook').textContent=parseFloat(this.value).toFixed(2)+'s'" onchange="applyCtrlParams()" />
+          </label>
+          <label class="field">入侵船避障增益: <b id="lblGainIntr">3.0</b>
+            <input type="range" id="pGainIntr" min="0.8" max="5.5" step="0.1" value="3.0" oninput="el('lblGainIntr').textContent=parseFloat(this.value).toFixed(1)" onchange="applyCtrlParams()" />
+          </label>
+          <label class="field">浮标避障增益: <b id="lblGainBuoy">2.6</b>
+            <input type="range" id="pGainBuoy" min="0.8" max="5.5" step="0.1" value="2.6" oninput="el('lblGainBuoy').textContent=parseFloat(this.value).toFixed(1)" onchange="applyCtrlParams()" />
+          </label>
+        </div>
+      </details>
+
+      <details class="acc" id="boatConnectionSettings" hidden>
+        <summary>船端连接与虚拟船设置</summary>
+        <div class="acc-body">
+          <div class="grid2">
+            <select id="cfgBoatId" onchange="syncBoatConfigInputs()">
+              <option value="usv3">usv3 (2号船)</option>
+              <option value="usv0">usv0 (1号船)</option>
+              <option value="usv1">usv1 (3号船)</option>
+              <option value="usv2">usv2 (4号船)</option>
+            </select>
+            <select id="cfgBoatMode">
+              <option value="real">real (实船)</option>
+              <option value="virtual">virtual (虚拟AIS)</option>
+            </select>
+            <input type="text" id="cfgBoatHost" placeholder="船端 IPv4 地址" />
+            <input type="number" id="cfgBoatPort" value="15103" />
+          </div>
+          <div class="grid2">
+            <button class="btn sm primary" onclick="applyBoatConfig(false)">热生效</button>
+            <button class="btn sm success" onclick="applyBoatConfig(true)">保存配置</button>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <!-- TAB 3: 记录、回放与批量评测 -->
+    <div id="tab-records" class="tab-body">
+      <div class="card">
+        <div class="card-title"><span>5×25m 全场景一键评测</span></div>
+        <div class="hint">无头 6-DOF 闭环跑完 4 套 5×25m 正式场景 + 轻浪扰动工况，输出对比图、指标表与避障动画 GIF。</div>
+        <button id="btnBenchRun" class="btn success" onclick="runBatchBenchmark()">启动 5×25m 全场景评测</button>
+        <div id="benchResult" class="hint">尚未运行评测</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>历史轨迹 &amp; 回放</span>
+          <div class="row">
+            <button class="btn sm primary" onclick="apiPost('/api/records/start').then(refreshRecords)">录</button>
+            <button class="btn sm warn" onclick="apiPost('/api/records/stop').then(refreshRecords)">停</button>
+            <button class="btn sm" onclick="refreshRecords()">刷新</button>
+          </div>
+        </div>
+        <div id="recordsList" style="display:flex;flex-direction:column;gap:6px;"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 右侧：全幅 2D / 3D 战术画布 + 极简悬浮控制坞 -->
+  <div class="map-wrap">
+    <div id="alertLine" role="alert" hidden></div>
+    <div id="fleetStrip" aria-label="实时船队"></div>
+    <div class="north" aria-hidden="true">N<svg viewBox="0 0 24 28"><path fill="#d4f6ff" d="M12 1L2 26l10-6z"/><path fill="#3395b4" d="M12 1l10 25-10-6z"/></svg></div>
+    <div id="siteTools" class="glass-box">
+      <button class="btn sm" id="siteSettings">参数</button>
+      <button class="btn sm" id="siteMap">卫星图</button>
+      <button class="btn sm" id="siteFit">居中</button>
+      <button class="btn sm" id="sitePlus" aria-label="放大地图">＋</button>
+      <button class="btn sm" id="siteMinus" aria-label="缩小地图">−</button>
+    </div>
+    <div id="siteTag" class="glass-box">场地草稿 · 未应用</div>
+    <div id="siteGuide" class="glass-box">
+      <b id="siteReadout"></b>
+      <span>拖框内移动 · 拖方块缩放 · 拖圆点旋转 · 框外平移地图</span>
+    </div>
+    <canvas id="mapCanvas"></canvas>
+    <div id="view3dWrap"></div>
+
+    <!-- 左上角 5 项核心实时安全 KPI + 协议审计徽章 -->
+    <div class="kpi-hud">
+      <div class="kpi-item"><span class="kpi-k">跟踪误差</span><span id="mMeanErr" class="kpi-v">0.00 m</span></div>
+      <div class="kpi-item"><span class="kpi-k">最小船距</span><span id="mInterMin" class="kpi-v">--</span></div>
+      <div class="kpi-item"><span class="kpi-k">障碍净空</span><span id="mObsMin" class="kpi-v">--</span></div>
+      <div class="kpi-item"><span class="kpi-k">围栏壁净空</span><span id="mWallMin" class="kpi-v">--</span></div>
+      <div class="kpi-item"><span class="kpi-k">编队边长</span><span id="mEdges" class="kpi-v" style="font-size:13px;line-height:23px;">--</span></div>
+      <span id="gpsHealthBadge" class="pill" style="align-self:center;">GPS --</span>
+      <span id="auditBadge" class="pill" style="display:none;align-self:center;">AUDIT</span>
+    </div>
+
+    <div id="hud3d" class="hud3d glass-box"></div>
+
+    <!-- 顶部居中 2D / 3D 切换 -->
+    <div class="view-switch glass-box">
+      <button id="btnView2D" class="btn sm active" onclick="setViewMode('2d')">2D 航迹</button>
+      <button id="btnView3D" class="btn sm" onclick="setViewMode('3d')">3D 视图</button>
+      <span id="cam3dBtns" style="display:none;gap:4px;">
+        <button class="btn sm ghost" onclick="viewer3d.setCameraMode('follow')">跟拍</button>
+        <button class="btn sm ghost" onclick="viewer3d.setCameraMode('overview')">俯瞰</button>
+        <button class="btn sm ghost" onclick="viewer3d.setCameraMode('chase')">追随</button>
+      </span>
+    </div>
+
+    <!-- 右上角地图工具 -->
+    <div class="map-tools glass-box">
+      <button id="btnSatToggle" class="btn sm ghost" title="切换 Esri 卫星底图" onclick="toggleSatBasemap()">卫星图</button>
+      <button class="btn sm ghost" title="居中视野" onclick="autoView()">居中</button>
+      <button class="btn sm ghost" title="实时遥测曲线" onclick="el('telemDrawer').classList.toggle('open'); drawTelemChart();">曲线</button>
+      <button class="btn sm ghost" title="15m 感知圈" onclick="togglePerception()">感知圈</button>
+      <button class="btn sm ghost" title="清除尾迹" onclick="apiPost('/api/trails/clear')">尾迹</button>
+    </div>
+
+    <!-- 弹出式实时遥测示波器小窗 -->
+    <div id="telemDrawer" class="telem-drawer glass-box">
+      <div class="row" style="justify-content:space-between;">
+        <b style="font-size:11.5px;">实时跟踪与净空曲线</b>
+        <div class="row" style="gap:4px;">
+          <button class="btn sm ghost" onclick="telemHist.length=0; drawTelemChart();">清</button>
+          <button class="btn sm ghost" onclick="el('telemDrawer').classList.remove('open')">×</button>
+        </div>
+      </div>
+      <div class="telem-legend">
+        <span><i class="telem-dot" style="background:#38bdf8;"></i>跟踪误差</span>
+        <span><i class="telem-dot" style="background:#f59e0b;"></i>边长误差</span>
+        <span><i class="telem-dot" style="background:#22c55e;"></i>最小安全净空</span>
+      </div>
+      <canvas id="telemCanvas" width="316" height="106" style="width:316px;height:106px;border-radius:6px;background:rgba(2,6,23,0.65);border:1px solid rgba(148,163,184,0.16);"></canvas>
+    </div>
+
+    <!-- 历史回放悬浮条 -->
+    <div id="replayBar" class="replay-bar glass-box">
+      <span class="pill" style="color:var(--purple);border-color:var(--purple);">⏪ 回放</span>
+      <button id="btnReplayPlay" class="btn sm primary" onclick="toggleReplayPlay()">⏸ 暂停</button>
+      <select id="replaySpeed" style="width:66px;" onchange="replay.speed=parseFloat(this.value)">
+        <option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option>
+      </select>
+      <input type="range" id="replaySlider" min="0" max="100" value="0" style="flex:1;" oninput="scrubReplay(parseInt(this.value))" />
+      <span id="replayTimeLbl" class="t-num" style="font-size:11px;min-width:74px;">0.0s</span>
+      <button class="btn sm danger" onclick="exitReplay()">退出</button>
+    </div>
+
+    <!-- 弹出式完整日志抽屉 -->
+    <div id="logDrawer" class="log-drawer glass-box">
+      <div class="row" style="justify-content:space-between;">
+        <b style="font-size:11.5px;">系统事件日志</b>
+        <button class="btn sm ghost" onclick="el('logDrawer').classList.remove('open')">×</button>
+      </div>
+      <div id="eventLog" class="event-log"></div>
+    </div>
+
+    <!-- 底部居中极简悬浮主控坞 -->
+    <div class="command-dock">
+      <button id="btnResetStart" class="btn sm" data-action="reset" onclick="apiPost('/api/sim/reset_to_start')">↺ 复位</button>
+      <button class="btn sm primary" data-action="stage" onclick="apiPost('/api/mission/stage', {auto_start:false})">集结</button>
+      <button class="btn sm success" data-action="launch" onclick="apiPost('/api/mission/stage', {auto_start:true})">集结并启动</button>
+      <button class="btn sm success" data-action="start" onclick="apiPost('/api/mission/start')">▶ 启动</button>
+      <button class="btn sm warn" data-action="pause" onclick="apiPost('/api/mission/pause')">⏸ 暂停</button>
+      <button class="btn sm primary" data-action="return" onclick="apiPost('/api/mission/return_to_dock')">返航</button>
+      <button class="btn sm" data-action="stop" onclick="apiPost('/api/mission/stop')">⏹ 停止</button>
+      
+      <div id="statusTicker" class="status-chip" title="点击展开完整事件日志" onclick="el('logDrawer').classList.toggle('open')">就绪</div>
+    </div>
+  </div>
+</div>
+
+<!-- 图片/GIF 预览弹窗 -->
+<div id="plotModal" class="modal-bg" onclick="this.classList.remove('open')">
+  <div class="modal-box" onclick="event.stopPropagation()">
+    <div class="row" style="justify-content:space-between;">
+      <b id="plotModalTitle">图表预览</b>
+      <button class="btn sm" onclick="el('plotModal').classList.remove('open')">关闭</button>
+    </div>
+    <img id="plotModalImg" src="" alt="Preview" />
+  </div>
+</div>
+
+<!-- 起航前体检弹窗 -->
+<div id="preflightModal" class="modal-bg" onclick="this.classList.remove('open')">
+  <div class="modal-box" style="min-width:min(640px,92vw);" onclick="event.stopPropagation()">
+    <div class="row" style="justify-content:space-between;">
+      <b>起航前自动体检清单 (Pre-flight Check)</b>
+      <div class="row">
+        <button class="btn sm primary" onclick="loadPreflight()">重新检测</button>
+        <button class="btn sm" onclick="el('preflightModal').classList.remove('open')">关闭</button>
+      </div>
+    </div>
+    <div style="overflow:auto" id="preflightBody">检测中...</div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="/static/vendor/three.min.js"></script>
+<script src="/static/viewer3d.js"></script>
+<script>
+const el = id => document.getElementById(id);
+let latestState = null;
+let showPerception = false;
+let selectedBoatSet = new Set(['usv0', 'usv1', 'usv2', 'usv3']);
+let boatChipsDirty = false;
+let telemHist = [];
+let lastTelemSimT = -1;
+let drawMode = null;
+let drawPoints = [];
+let draggingBuoyId = null;
+let userEditedTransform = false;
+let voiceEnabled = true;
+let lastSpokenSeq = 0;
+let viewMode = '2d';
+let uiSyncedOnce = false;
+let basemapSrc = 'none';
+const tileImgCache = new Map();
+const replay = { active: false, playing: false, speed: 1.0, idx: 0, frames: [], meta: {}, name: '', lastTick: 0 };
+const view = { cx: 30, cy: 0, scale: 11.0, dragging: false, lastX: 0, lastY: 0, initialized: false };
+const viewer3d = new window.LakeViewer3D(el('view3dWrap'));
+const boatNames = {usv0:'1 号', usv1:'3 号', usv2:'4 号', usv3:'2 号'};
+const phases = {IDLE:'待命',STAGING:'集结中',STAGED:'已集结',RUNNING:'航行中',RETURNING:'返航中',
+  PAUSED:'已暂停', PAUSED_BY_RC:'遥控接管', COMPLETED:'已完成', EMERGENCY_HOLD:'急停锁定'};
+const holds = {pending:'等待回执',timeout:'停船未确认',offline:'失联未确认',confirmed:'HOLD 或上锁已确认',simulated:'模拟停船'};
+const scenes = { '5x25_s1':'S1_head_on', '5x25_s2':'S2_starboard_oblique', '5x25_s3':'S3_head_on_weave', '5x25_nom':'formation_only_no_intruder' };
+let incompatible = false, refreshingSite = false;
+let lastGood = -Infinity, changeVersion = 0, lastEvent = '', buoySignature = null;
+const isStale = () => refreshingSite || performance.now() - lastGood > 1500;
+const isLocked = () => !['IDLE','COMPLETED'].includes(latestState?.state);
+const isEditing = url => /^\/api\/(geofence|site|origin|buoys|fleet\/configure|sim\/reset_to_start|mission\/(preset|dual|single|routes|upload|select|bundled|transform|autofit))/.test(url);
+let siteEditor, routeEditor;
+function canWrite(url) {
+  if (url==='/api/mission/emergency_hold') return true;
+  if (replay.active) return false;
+  if (url==='/api/mission/stop' || url==='/api/mission/pause') return true;
+  if (routeEditor?.active && url !== '/api/mission/routes') return false;
+  if (siteEditor?.active && !['/api/site/layout','/api/site/draft'].includes(url)) return false;
+  return !isStale() && !(isLocked() && isEditing(url));
+}
+const missionControls = Array.from(document.querySelectorAll('#tab-mission button, #tab-mission input, #tab-mission select, [onclick*="applyBoatConfig"], [onclick*="/api/origin"]'));
+const viewOnly = new Set(['prefetchTiles','refreshTileStats','onBasemapChange','cancelDrawMode']);
+const actionButtons = Array.from(document.querySelectorAll('[data-action]'));
+const pendingCommands = new Set();
+if (innerWidth <= 900) el('sidebar').classList.add('collapsed');
+function lockControls() {
+  const st = latestState, stale = isStale(), locked = isLocked(), review = replay.active;
+  document.body.classList.toggle('stale', stale);
+  document.body.classList.toggle('replaying', review);
+  const link = el('linkState');
+  link.textContent = stale ? (st ? '数据过期' : '等待连接') : '● 上位机在线';
+  link.className = 'pill ' + (stale ? 'err':'ok');
+  for (const btn of missionControls) {
+    const fn = (btn.getAttribute('onclick') || '').split('(')[0];
+    if (viewOnly.has(fn) || btn.id === 'basemapSrc') continue;
+    if (btn.closest('#routeCard')) continue;
+    btn.disabled = routeEditor?.active || stale || review || (fn === 'reconfig' ? !st?.sim_mode : locked)
+                  || (btn.id === 'applyTF' && !userEditedTransform);
+  }
+  document.querySelectorAll('.boat-chip').forEach(ch => ch.setAttribute('aria-disabled', !!routeEditor?.active || stale || locked || review));
+  const moving = ['RUNNING','STAGING','RETURNING'].includes(st?.state);
+  const paused = ['PAUSED','PAUSED_BY_RC'].includes(st?.state);
+  const routed = st?.mission.mission_mode==='routes';
+  document.body.classList.toggle('route-loaded',routed);
+  if (routed) {
+    el('boatSelection').querySelectorAll('button').forEach(b=>b.disabled=true);
+    document.querySelectorAll('.boat-chip').forEach(ch=>ch.setAttribute('aria-disabled','true'));
+  }
+  const unsaved = boatChipsDirty || userEditedTransform || routeEditor?.active;
+  routeEditor?.sync(st);
+  el('siteOpen').disabled = el('siteWater').disabled = stale || review || locked || unsaved || st?.geofence.teaching || !!pendingCommands.size;
+  siteEditor?.sync(st);
+  const staging = st?.geofence_validation?.stage;
+  const issues = (st?.participants || []).filter(b=>st.issues[b]);
+  const planOK = st && st.geofence_validation.valid && !st.geofence.teaching && (st.run_mode !== 'real' || st.geofence.enabled);
+  for (const btn of actionButtons) {
+    const a = btn.dataset.action;
+    if (a === 'start') btn.textContent = paused ? '▶ 继续' : '▶ 启动';
+    const blocked = {
+      reset:locked, stage:locked && st?.state!=='STAGED', launch:locked && st?.state!=='STAGED',
+      start:locked && !paused && st?.state !== 'STAGED', pause:!moving,
+      return:['RETURNING','EMERGENCY_HOLD'].includes(st?.state), stop:!st || st.state==='IDLE'
+    };
+    const needsPlan = ['stage','launch','start'].includes(a) && !(paused && st.paused_from==='RETURNING');
+    const stageBlocked = staging && ((['stage','launch'].includes(a) && !staging.valid) ||
+                                     (a==='start' && !staging.at_start));
+    btn.disabled = stageBlocked || siteEditor?.active || (routeEditor?.active && !['stop','pause'].includes(a)) || review || blocked[a] || (!['stop','pause'].includes(a) &&
+      (stale || pendingCommands.size>0 || (a!=='reset' && (unsaved || issues.length || (needsPlan && !planOK)))));
+    if (a === 'stop') btn.textContent = st?.state==='EMERGENCY_HOLD' ? '确认并复位' : '■ 停止';
+  }
+  el('btnView3D').disabled = review || siteEditor?.active || routeEditor?.active;
+  const warnings = Object.entries(st?.hold_status || {}).filter(([,v])=>!['confirmed','simulated'].includes(v));
+  const warning = el('alertLine');
+  const emergency = st?.state === 'EMERGENCY_HOLD';
+  const msg = incompatible ? '上位机仍运行旧版，请先核对船队状态并重启上位机'
+    : refreshingSite && performance.now()-lastGood<1500 ? '正在核对已应用的场地，请稍候'
+    : stale ? (Number.isFinite(lastGood) ? '数据已过期 · ' + ((performance.now()-lastGood)/1000).toFixed(1) + ' 秒未更新，请检查上位机连接' : '正在等待上位机数据')
+    : review ? '历史回放 · 实时控制已锁定，急停仍作用于当前船队'
+    : warnings.length ? warnings.map(([b,v])=>boatNames[b]+' '+holds[v]).join('　')
+    : emergency ? '急停已锁定 · 检查各船状态后再复位'
+    : siteEditor?.active || routeEditor?.active ? ''
+    : unsaved ? '有未应用的更改 · 请应用或撤销'
+    : issues.length && !['STAGED','PAUSED','COMPLETED','PAUSED_BY_RC'].includes(st.state) ? boatNames[issues[0]]+' '+st.issues[issues[0]]+(issues.length>1?' 等 '+issues.length+' 船':'')
+    : st.run_mode==='real' && st.geofence.source?.startsWith('yaml:') ? '当前为模板围栏 · 请复核现场原点和水道方向'
+    : !planOK ? (!st.geofence_validation.routes?.valid && st.geofence_validation.routes?.message) || '请检查围栏与轨迹后再启动'
+    : staging && !staging.valid ? '无法集结 · '+staging.message+(st.run_mode==='sim'?' · 可复位到起点':'')
+    : staging && !staging.at_start ? '请先集结到各船起点'+(st.run_mode==='sim'?'，仿真也可复位':'') : '';
+  warning.hidden = !msg;
+  warning.textContent = msg;
+  warning.classList.toggle('urgent', stale || emergency || warnings.some(([,v])=>v!=='pending'));
+}
+
+
+window.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape' && !ev.repeat) {
+    ev.preventDefault();
+    apiPost('/api/mission/emergency_hold', {reason:'快捷键 Esc 紧急停船'});
+  }
+});
+
+function toggleSidebar() {
+  if (siteEditor?.active && innerWidth > 900) return;
+  el('sidebar').classList.toggle('collapsed');
+  setTimeout(() => { resizeCanvas(); viewer3d.resize(); }, 220);
+}
+
+function setViewMode(m) {
+  viewMode = m;
+  const is3d = m === '3d';
+  el('view3dWrap').classList.toggle('active', is3d);
+  el('hud3d').classList.toggle('active', is3d);
+  el('cam3dBtns').style.display = is3d ? 'inline-flex' : 'none';
+  el('btnView2D').classList.toggle('active', !is3d);
+  el('btnView3D').classList.toggle('active', is3d);
+  viewer3d.active = is3d;
+  document.querySelector('.north').hidden = is3d;
+  if (is3d) {
+    try { viewer3d.init(); viewer3d.resize(); }
+    catch (error) { setViewMode('2d'); showToast('3D 初始化失败，已返回航迹图', true); }
+  }
+}
+
+function showToast(msg, isErr = false) {
+  const t = el('toast');
+  t.textContent = msg;
+  t.style.borderColor = isErr ? '#ef4444' : '#38bdf8';
+  t.style.display = 'block';
+  clearTimeout(window._toastTimer);
+  window._toastTimer = setTimeout(() => { t.style.display = 'none'; }, 3000);
+}
+
+function speakZh(text) {
+  if (!voiceEnabled || !text || !('speechSynthesis' in window)) return;
+  try { const u = new SpeechSynthesisUtterance(text); u.lang = 'zh-CN'; u.rate = 1.08; window.speechSynthesis.speak(u); } catch (e) {}
+}
+
+function toggleVoice() {
+  voiceEnabled = !voiceEnabled;
+  const b = el('btnVoice');
+  b.textContent = voiceEnabled ? '语音' : '静音';
+  b.classList.toggle('active', voiceEnabled);
+  if (voiceEnabled) speakZh('中文语音播报已开启');
+}
+
+async function apiPost(url, body = {}) {
+  const urgent = url === '/api/mission/emergency_hold';
+  if (!canWrite(url)) {
+    showToast('当前状态已锁定此操作', true);
+    return {ok:false};
+  }
+  if (!urgent && pendingCommands.has(url)) return {ok:false};
+  const replacingSite = latestState?.run_mode==='real' && latestState.geofence.enabled &&
+    (['/api/geofence/preset_5x25m','/api/geofence/polygon','/api/geofence/rectangle','/api/site/align','/api/geofence/teach/finish'].includes(url)
+    || (url==='/api/site/two_point' && body.action==='mark_b'));
+  if (!urgent && (replacingSite || url === '/api/mission/return_to_dock' || url === '/api/geofence/clear' ||
+      (url === '/api/mission/stop' && latestState?.state === 'EMERGENCY_HOLD') ||
+      (url === '/api/fleet/arm' && !body.arm) || (url==='/api/geofence/config' && body.enabled===false))) {
+    const text = replacingSite ? '确认替换当前实船围栏并保存场地标定？' : url.endsWith('return_to_dock') ? '确认返航？参与船为 '+latestState.participants.map(b=>boatNames[b]).join('、')
+      : url.endsWith('/arm') ? '确认上锁 '+boatNames[body.boat_id]+' 船？'
+      : url.endsWith('/stop') ? '已人工核对停船状态，确认退出急停锁定？' : '确认清除或停用当前围栏？';
+    if (!confirm(text) || !canWrite(url)) return {ok:false};
+  }
+  pendingCommands.add(url);
+  lockControls();
+  try {
+    const opts = body instanceof FormData ? {body} : {headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
+    const res = await fetch(url, {method:'POST',...opts,signal:AbortSignal.timeout(urgent ? 2000 : 15000)});
+    const data = await res.json();
+    if (!data.ok) showToast(data.error || data.message || '操作失败', true);
+    else {
+      changeVersion++;
+      if (data.mission) {boatChipsDirty=false; userEditedTransform=false;}
+      if (data.message) showToast(data.message);
+    }
+    return data;
+  } catch (e) {
+    showToast(urgent ? '急停未确认，请立即检查船队与遥控器' : '请求未确认，请核对实时状态', true);
+    return {ok:false};
+  } finally {pendingCommands.delete(url); lockControls();}
+}
+
+function switchTab(name, btn) {
+  document.querySelectorAll('.seg-tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-body').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  el('tab-' + name).classList.add('active');
+  if (name === 'records') { refreshRecords(); pollBenchmark(); }
+  if (name === 'mission') refreshTileStats();
+  if (name === 'fleet') syncBoatConfigInputs();
+}
+
+function openPreflightModal() { el('preflightModal').classList.add('open'); loadPreflight(); }
+async function loadPreflight() {
+  el('preflightBody').textContent='正在核对船况…';
+  let data;
+  try { data = await (await fetch('/api/preflight',{signal:AbortSignal.timeout(2500)})).json(); }
+  catch(e) { el('preflightBody').textContent='无法获取最新船况'; return; }
+  if (!data.ok) return;
+  const pf = data.data;
+  const badge = s => `<span class="pill ${s==='ok'?'ok':(s==='warn'?'warn':'err')}">${s==='ok'?'正常':(s==='warn'?'注意':'异常')}</span>`;
+  el('preflightBody').innerHTML = `
+    <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+      <span>综合状态: ${pf.ready ? '<span class="pill ok">全部就绪，可集结起航</span>' : '<span class="pill err">存在未就绪项</span>'}</span>
+      <span class="hint">容错策略: <b>${pf.fault_policy}</b></span>
+    </div>
+    <table class="tbl">
+      <tr><th>船只</th><th>链路 / RTT / 丢包</th><th>GPS / 星数 / HDOP</th><th>电池</th><th>遥控 CH5 / CH6</th></tr>
+      ${pf.boats.map(b => `<tr>
+        <td><b>${boatNames[b.boat_id]}</b> · ${b.source_mode}<br>${b.issue || ""}</td>
+        <td>${badge(b.rtt)} ${b.rtt_ms}ms / ${b.loss_pct}%</td>
+        <td>${badge(b.gps)} Fix${b.gps_fix} (${b.satellites}星, ${b.hdop ?? '--'})</td>
+        <td>${badge(b.battery)} ${b.battery_v}V</td>
+        <td>${badge(b.rc)} ${b.mode} / ${b.armed?'ARM':'DISARM'}</td>
+      </tr>`).join('')}
+    </table>
+    <div class="row" style="margin-top:8px;justify-content:space-between;">
+      <span>罗盘最大偏差: ${badge(pf.compass)} ${pf.compass_spread_deg}°</span>
+      <span>电子围栏: ${badge(pf.geofence)} ${pf.geofence_note}</span>
+    </div>
+  `;
+}
+
+function syncRangeLabels() {
+  el('lblLenScale').textContent = parseFloat(el('tfLenScale').value).toFixed(2) + 'x';
+  el('lblRadScale').textContent = parseFloat(el('tfRadScale').value).toFixed(2) + 'x';
+  el('lblRot').textContent = parseFloat(el('tfRot').value).toFixed(0) + '°';
+  el('lblTimeScale').textContent = parseFloat(el('tfTimeScale').value).toFixed(2) + 'x';
+}
+function applyTransform() {
+  userEditedTransform = true;
+  lockControls();
+}
+function discardTransform() {
+  userEditedTransform=false;
+  syncInputsFromTransform(latestState?.mission.transform);
+  lockControls();
+}
+async function commitTransform() {
+  if (!userEditedTransform) return;
+    apiPost('/api/mission/transform', {
+      t_start_s: parseFloat(el('tfTStart').value) || 0,
+      t_end_s: parseFloat(el('tfTEnd').value) || -1,
+      length_scale: parseFloat(el('tfLenScale').value) || 1.0,
+      radius_scale: parseFloat(el('tfRadScale').value) || 1.0,
+      rotation_deg: parseFloat(el('tfRot').value) || 0,
+      offset_e_m: parseFloat(el('tfOffE').value) || 0,
+      offset_n_m: parseFloat(el('tfOffN').value) || 0,
+      time_scale: parseFloat(el('tfTimeScale').value) || 1.0,
+      intruder_mode: el('intruderMode').value,
+      tracking_mode: el('trackingMode').value,
+      enable_south_buoy: el('southBuoyChk').checked,
+    });
+}
+function resetTransform() {
+  if (!latestState) return;
+  el('tfTStart').value = 0; el('tfTEnd').value = latestState.mission.raw_duration_s || 60;
+  el('tfLenScale').value = 1.0; el('tfRadScale').value = 1.0; el('tfRot').value = 0;
+  el('tfOffE').value = 0; el('tfOffN').value = 0; el('tfTimeScale').value = 1.0;
+  syncRangeLabels(); applyTransform();
+}
+function syncInputsFromTransform(tf) {
+  if (!tf || userEditedTransform) return;
+  el('tfTStart').value = tf.t_start_s; el('tfTEnd').value = tf.t_end_s;
+  el('tfLenScale').value = tf.length_scale; el('tfRadScale').value = tf.radius_scale;
+  el('tfRot').value = tf.rotation_deg; el('tfOffE').value = tf.offset_e_m;
+  el('tfOffN').value = tf.offset_n_m; el('tfTimeScale').value = tf.time_scale;
+  el('intruderMode').value = tf.intruder_mode;
+  if (tf.tracking_mode) el('trackingMode').value = tf.tracking_mode;
+  el('southBuoyChk').checked = !!tf.enable_south_buoy;
+  syncRangeLabels();
+}
+function reconfig(shape) {
+  apiPost('/api/mission/reconfigure', { shape, radius_scale: parseFloat(el('morphRad').value) || 1.0, transition_s: 4.0 });
+}
+async function loadBundled(which) {
+  const r = await apiPost('/api/mission/bundled', { which });
+  if (r.ok) { showToast(`已加载基准任务 (${which})`); setTimeout(autoView, 150); }
+}
+async function applyFormationPreset() {
+  const preset = el('formationPreset').value;
+  const r = await apiPost('/api/mission/preset', { preset });
+  if (r.ok) { showToast('已生成编队: ' + preset); setTimeout(autoView, 150); }
+}
+async function applyDualPreset() {
+  const r = await apiPost('/api/mission/dual', {
+    boat_a: el('dualBoatA').value,
+    boat_b: el('dualBoatB').value,
+    preset: el('dualPreset').value,
+    params: { spacing_m: parseFloat(el('dualSpacing').value) || 2.6, speed_mps: 0.65 },
+  });
+  if (r.ok) { showToast('已加载双船编队: ' + r.mission.mission_name); setTimeout(autoView, 150); }
+}
+async function applySinglePreset() {
+  const r = await apiPost('/api/mission/single', { boat_id: el('singleBoatId').value, preset: el('singlePreset').value });
+  if (r.ok) { showToast('已生成单船轨迹'); setTimeout(autoView, 150); }
+}
+async function uploadCsv() {
+  const inp = el('csvFileInput'); if (!inp.files.length) return showToast('请先选择 CSV 文件', true);
+  const fd = new FormData(); fd.append('file', inp.files[0]); fd.append('mode', el('uploadCsvMode').value); fd.append('target_boat', el('uploadTargetBoat').value);
+  const d = await apiPost('/api/mission/upload_csv', fd);
+  if (d.ok) { showToast('轨迹 CSV 已加载'); setTimeout(autoView, 150); } else showToast(d.error || '上传失败', true);
+}
+async function uploadYaml() {
+  const inp = el('yamlFileInput'); if (!inp.files.length) return showToast('请先选择 YAML 文件', true);
+  const fd = new FormData(); fd.append('file', inp.files[0]);
+  const d = await apiPost('/api/mission/upload_obstacles', fd);
+  if (d.ok) showToast('障碍 YAML 已加载'); else showToast(d.error || '上传失败', true);
+}
+async function autoFitGeofence() {
+  const r = await apiPost('/api/mission/autofit', { allow_rotate: el('fitRotate').checked, allow_scale: el('fitScale').checked });
+  if (r.ok) { syncInputsFromTransform(r.mission.transform); showToast('已一键适配至电子围栏内'); setTimeout(autoView, 150); }
+}
+
+function onBasemapChange() { basemapSrc = el('basemapSrc').value; }
+async function prefetchTiles() {
+  const src = el('basemapSrc').value === 'none' ? 'esri_sat' : el('basemapSrc').value;
+  showToast('正在预缓存湖区卫星瓦片...');
+  const r = await apiPost('/api/tiles/prefetch', { source: src, zooms: [16, 17, 18], radius_tiles: 2 });
+  if (r.ok) { if (el('basemapSrc').value === 'none') { el('basemapSrc').value = src; basemapSrc = src; } refreshTileStats(); }
+}
+async function refreshTileStats() {
+  const d = await (await fetch('/api/tiles/stats')).json();
+  if (d.ok) el('tileStats').textContent = `本地瓦片缓存: ${d.stats.cached_tiles} 张 (${d.stats.size_kb} KB)`;
+}
+function startTeachGeofence() { apiPost('/api/geofence/teach/start', { boat_id: el('teachBoatId').value }); }
+async function finishTeachGeofence() { const r = await apiPost('/api/geofence/teach/finish', { margin_m: el('gfMargin').value === '' ? 0.5 : Number(el('gfMargin').value) }); if (r.ok) setTimeout(autoView, 150); }
+async function createRectGeofence() {
+  const r = await apiPost('/api/geofence/rectangle', {
+    center_e: parseFloat(el('gfRectE').value) || 0, center_n: parseFloat(el('gfRectN').value) || 0,
+    width_m: parseFloat(el('gfRectW').value) || 72, height_m: parseFloat(el('gfRectH').value) || 28,
+    margin_m: el('gfMargin').value === '' ? 0.5 : Number(el('gfMargin').value),
+  });
+  if (r.ok) setTimeout(autoView, 150);
+}
+async function uploadGfCsv() {
+  const inp = el('gfCsvInput'); if (!inp.files.length) return showToast('请先选择单船 CSV', true);
+  const fd = new FormData(); fd.append('file', inp.files[0]); fd.append('margin_m', el('gfMargin').value || '0.5');
+  const d = await apiPost('/api/geofence/upload_csv', fd);
+  if (d.ok) { showToast('CSV 围栏已生成'); setTimeout(autoView, 150); } else showToast(d.error || '失败', true);
+}
+function updateGfConfig() { apiPost('/api/geofence/config', { margin_m: el('gfMargin').value === '' ? 0.5 : Number(el('gfMargin').value) }); }
+function toggleGeofenceEnabled() { if (latestState) apiPost('/api/geofence/config', { enabled: !latestState.geofence.enabled }); }
+
+async function setSeaState(preset) {
+  const r = await apiPost('/api/hydro/env', { sea_state: preset });
+  if (r.ok && r.hydro_env) {
+    el('hWaveH').value = r.hydro_env.wave_height_m;
+    el('lblWaveH').textContent = r.hydro_env.wave_height_m.toFixed(2) + ' m';
+    el('hWind').value = r.hydro_env.wind_speed_mps;
+    el('hWaveDir').value = r.hydro_env.wave_dir_deg;
+  }
+}
+function applyHydroEnv() {
+  apiPost('/api/hydro/env', {
+    wave_height_m: parseFloat(el('hWaveH').value) || 0,
+    wind_speed_mps: parseFloat(el('hWind').value) || 0,
+    wave_dir_deg: parseFloat(el('hWaveDir').value) || 55,
+  });
+}
+function syncBoatConfigInputs() {
+  if (!latestState) return;
+  const b = latestState.boats[el('cfgBoatId').value];
+  if (!b) return;
+  el('cfgBoatMode').value = b.source_mode === 'virtual' ? 'virtual' : 'real';
+  el('cfgBoatHost').value = b.host || '127.0.0.1';
+  el('cfgBoatPort').value = b.agent_port || 15100;
+}
+function applyBoatConfig(persist) {
+  apiPost('/api/fleet/configure', {
+    boat_id: el('cfgBoatId').value, mode: el('cfgBoatMode').value,
+    host: el('cfgBoatHost').value.trim(), agent_port: parseInt(el('cfgBoatPort').value) || 15100, persist,
+  });
+}
+function applyCtrlParams() {
+  apiPost('/api/controller/params', {
+    fault_policy: el('pFaultPolicy').value, low_battery_v: parseFloat(el('pLowBat').value) || 10.0,
+    kp_pos: parseFloat(el('pKp').value), lookahead_s: parseFloat(el('pLook').value),
+    avoid_gain_intruder: parseFloat(el('pGainIntr').value), avoid_gain_buoy: parseFloat(el('pGainBuoy').value),
+  });
+}
+function applyDisturbances() {
+  apiPost('/api/sim/disturbances', {
+    current_e_mps: parseFloat(el('dCurE').value) || 0, current_n_mps: parseFloat(el('dCurN').value) || 0,
+    gps_noise_m: parseFloat(el('dGps').value) || 0, comm_delay_ms: parseFloat(el('dDelay').value) || 0,
+    packet_loss_pct: parseFloat(el('dLoss').value) || 0,
+  });
+}
+function resetDisturbances() {
+  el('dCurE').value = 0; el('dCurN').value = 0; el('dGps').value = 0.02; el('dDelay').value = 0; el('dLoss').value = 0;
+  applyDisturbances();
+}
+function simRc(boat_id, ch5, ch6) {
+  const body = { boat_id }; if (ch5 !== null) body.ch5 = ch5; if (ch6 !== null) body.ch6 = ch6;
+  apiPost('/api/sim/rc', body);
+}
+function setStick(throttle, steer) { apiPost('/api/sim/stick', { boat_id: el('driveBoatId').value, throttle, steer }); }
+
+function toggleDrawMode(mode) {
+  if (drawMode === mode) { cancelDrawMode(); return; }
+  cancelDrawMode();
+  drawMode = mode; drawPoints = [];
+  el('drawGfBar').style.display = mode === 'geofence' ? 'flex' : 'none';
+  el('btnDrawGf').classList.toggle('active', mode === 'geofence');
+  el('btnAddBuoy').classList.toggle('active', mode === 'add_buoy');
+  el('btnDragBuoy').classList.toggle('active', mode === 'drag_buoy');
+  const tips = { geofence: '在地图点击至少 3 个围栏顶点', add_buoy: '点击地图放置新虚拟浮标', drag_buoy: '按住地图上的浮标拖动位置' };
+  showToast(tips[mode] || '');
+}
+function cancelDrawMode() {
+  drawMode = null; drawPoints = []; draggingBuoyId = null;
+  el('drawGfBar').style.display = 'none';
+  ['btnDrawGf', 'btnAddBuoy', 'btnDragBuoy'].forEach(id => el(id).classList.remove('active'));
+}
+async function finishDrawGeofence() {
+  if (drawPoints.length < 3) return showToast('至少点选 3 个顶点', true);
+  const r = await apiPost('/api/geofence/polygon', { points: drawPoints, margin_m: el('gfMargin').value === '' ? 0.5 : Number(el('gfMargin').value) });
+  if (r.ok) cancelDrawMode();
+}
+
+async function refreshRecords() {
+  const data = await (await fetch('/api/records')).json();
+  if (!data.ok) return;
+  const list = el('recordsList');
+  if (!data.records.length) { list.innerHTML = '<div class="hint">暂无记录</div>'; return; }
+  list.innerHTML = data.records.slice(0, 12).map(r => `
+    <div class="record-item">
+      <div style="min-width:0;overflow:hidden;">
+        <div style="font-weight:600;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${r.mission_name}</div>
+        <div class="hint">${r.mtime.slice(5)} · ${r.size_kb}KB</div>
+      </div>
+      <div class="row" style="flex-shrink:0;">
+        <button class="btn sm" style="color:var(--purple);" onclick="startReplay('${r.name}')">▶</button>
+        <button class="btn sm primary" onclick="genPlot('${r.name}')">图</button>
+        <a class="btn sm" style="text-decoration:none;" href="/api/records/file/${r.csv_file}" download>CSV</a>
+      </div>
+    </div>
+  `).join('');
+}
+async function genPlot(name) {
+  showToast('正在生成 4 面板分析图...');
+  const r = await apiPost(`/api/records/${encodeURIComponent(name)}/plot`);
+  if (r.ok) openImgModal(`分析图 - ${name}`, r.url + '?t=' + Date.now());
+}
+function openImgModal(title, url) { el('plotModalTitle').textContent = title; el('plotModalImg').src = url; el('plotModal').classList.add('open'); }
+
+async function startReplay(name) {
+  const data = await (await fetch(`/api/records/${encodeURIComponent(name)}/replay`)).json();
+  if (!data.ok || !data.frames.length) return showToast(data.error || '无有效帧', true);
+  if (viewMode === '3d') setViewMode('2d');
+  replay.active = true; lockControls(); replay.playing = true; replay.idx = 0; replay.frames = data.frames; replay.meta = data.meta || {}; replay.name = name; replay.lastTick = performance.now();
+  el('replaySlider').max = data.frames.length - 1; el('replaySlider').value = 0;
+  el('replayBar').classList.add('active'); el('btnReplayPlay').textContent = '⏸ 暂停';
+}
+function toggleReplayPlay() { replay.playing = !replay.playing; replay.lastTick = performance.now(); el('btnReplayPlay').textContent = replay.playing ? '⏸ 暂停' : '▶ 播放'; }
+function scrubReplay(idx) { replay.idx = Math.max(0, Math.min(replay.frames.length - 1, idx)); }
+function exitReplay() { replay.active = false; lockControls(); replay.playing = false; el('replayBar').classList.remove('active'); }
+
+async function runBatchBenchmark() {
+  el('btnBenchRun').disabled = true;
+  const r = await apiPost('/api/benchmark/run', { generate_gif: true });
+  if (r.ok) { el('benchResult').innerHTML = '⏳ 正在后台运行 5 工况评测...'; window._benchPoll = setInterval(pollBenchmark, 1200); }
+  else el('btnBenchRun').disabled = false;
+}
+async function pollBenchmark() {
+  const d = await (await fetch('/api/benchmark/status')).json();
+  if (!d.ok) return;
+  el('btnBenchRun').disabled = !!d.running;
+  if (d.running) { el('benchResult').innerHTML = '⏳ 5 工况评测中...'; return; }
+  clearInterval(window._benchPoll);
+  if (d.error) { el('benchResult').innerHTML = `<span style="color:var(--red);">${d.error}</span>`; return; }
+  if (!d.last_report) return;
+  const rep = d.last_report;
+  el('benchResult').innerHTML = `
+    <div style="margin-bottom:5px;"><b>${rep.run_id}</b> · ${rep.all_passed ? '<span style="color:var(--green);">5/5 PASS</span>' : '<span style="color:var(--amber);">部分未达标</span>'}</div>
+    <table class="tbl" style="font-size:11px;margin-bottom:6px;">
+      <tr><th>工况</th><th>RMSE</th><th>船距</th><th>净空</th></tr>
+      ${rep.results.map(r => `<tr><td>${r.scenario}</td><td>${r.rmse_m}m</td><td>${r.min_inter_usv_m}m</td><td>${r.min_obs_clearance_m ?? '--'}</td></tr>`).join('')}
+    </table>
+    <div class="row">
+      <button class="btn sm primary" onclick="openImgModal('5 工况对比图', '${rep.files.comparison_png}?t='+Date.now())">对比图</button>
+      ${rep.files.gif ? `<button class="btn sm success" onclick="openImgModal('3+1 避障 GIF', '${rep.files.gif}?t='+Date.now())">GIF</button>` : ''}
+      <a class="btn sm" style="text-decoration:none;" href="${rep.files.summary_md}" download>MD</a>
+    </div>
+  `;
+}
+
+// ------------------------------------------------------------------
+// 2D Canvas 绘图与卫星瓦片叠加
+// ------------------------------------------------------------------
+function renderBoatChips(st) {
+  const bs = (st && st.boats) || {};
+  ['usv0', 'usv1', 'usv2', 'usv3'].forEach(bid => {
+    const ch = el('chip_' + bid), dt = el('dot_' + bid), ck = el('chk_' + bid);
+    if (!ch) return;
+    const on = selectedBoatSet.has(bid);
+    ch.className = 'boat-chip' + (on ? ' checked' : '');
+    if (ck) ck.textContent = on ? '✓' : '';
+    const b = bs[bid];
+    if (dt && b) dt.style.background = b.connected ? '#22c55e' : '#64748b';
+  });
+  if (el('selBoatsHint')) el('selBoatsHint').textContent = `${boatChipsDirty ? "待应用" : "已选"} ${selectedBoatSet.size} 艘 · ${[...selectedBoatSet].map(b=>boatNames[b]).join(" / ")}`;
+}
+function toggleBoatChip(bid) {
+  if (!canWrite('/api/mission/select_boats') || latestState.mission.mission_mode==='routes') return;
+  boatChipsDirty = true;
+  if (selectedBoatSet.has(bid)) {
+    if (selectedBoatSet.size > 1) selectedBoatSet.delete(bid);
+  } else {
+    selectedBoatSet.add(bid);
+  }
+  const active = latestState.participants;
+  boatChipsDirty = active.length !== selectedBoatSet.size || !active.every(b=>selectedBoatSet.has(b));
+  renderBoatChips(latestState);
+  lockControls();
+}
+async function selectOnlineBoats() {
+  if (!latestState) return;
+  const online = ['usv0', 'usv1', 'usv2', 'usv3'].filter(b => latestState.boats[b] && latestState.boats[b].connected);
+  if (!online.length) { showToast('当前没有在线船只', true); return; }
+  selectedBoatSet = new Set(online);
+  boatChipsDirty = false;
+  renderBoatChips(latestState);
+  await applyBoatSelection();
+}
+async function applyBoatSelection() {
+  const arr = ['usv0', 'usv1', 'usv2', 'usv3'].filter(b => selectedBoatSet.has(b));
+  if (!arr.length) { showToast('请至少勾选 1 条船', true); return; }
+  const r = await apiPost('/api/mission/select_boats', { boats: arr });
+  if (r.ok) {
+    if (arr.length === 2) { el('dualBoatA').value = arr[0]; el('dualBoatB').value = arr[1]; }
+    if (el('teachBoatId') && !arr.includes(el('teachBoatId').value)) el('teachBoatId').value = arr[0];
+    setTimeout(autoView, 180);
+  }
+}
+async function selectQgc(bid) {
+  await apiPost('/api/qgc/select', { boat_id: bid });
+}
+async function twoPointSite(action) {
+  if (!el('fieldWidth').reportValidity()) return;
+  const r = await apiPost('/api/site/two_point', { action, width_m:Number(el('fieldWidth').value), boat_id: el('teachBoatId').value || 'usv0', margin_m: el('gfMargin').value === '' ? 0.5 : Number(el('gfMargin').value) });
+  if (r.ok) {
+    if (typeof r.azimuth_deg === 'number') el('siteAzDeg').value = r.azimuth_deg;
+    el('teachInfo').textContent = r.message || '两点定场地已更新';
+    setTimeout(autoView, 250);
+  }
+}
+async function alignSiteBoat() {
+  if (!el('fieldWidth').reportValidity()) return;
+  const r = await apiPost('/api/site/align', { width_m:Number(el('fieldWidth').value), mode: 'boat_pose', boat_id: el('teachBoatId').value || 'usv0', margin_m: el('gfMargin').value === '' ? 0.5 : Number(el('gfMargin').value) });
+  if (r.ok) { el('siteAzDeg').value = r.azimuth_deg; setTimeout(autoView, 250); }
+}
+async function alignSiteAzimuth() {
+  const az = parseFloat(el('siteAzDeg').value) || 0;
+  if (!el('fieldWidth').reportValidity()) return;
+  const r = await apiPost('/api/site/align', { width_m:Number(el('fieldWidth').value), mode: 'azimuth', azimuth_deg: az, offset_e_m:latestState.mission.transform.offset_e_m, offset_n_m:latestState.mission.transform.offset_n_m, margin_m: el('gfMargin').value === '' ? 0.5 : Number(el('gfMargin').value) });
+  if (r.ok) setTimeout(autoView, 250);
+}
+function drawTelemChart() {
+  const c = el('telemCanvas');
+  if (!c) return;
+  const g = c.getContext('2d'), w = c.width, h = c.height;
+  g.clearRect(0, 0, w, h);
+  g.strokeStyle = 'rgba(148,163,184,0.14)'; g.lineWidth = 1;
+  for (let i = 1; i <= 3; i++) { const y = (h / 4) * i; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+  if (telemHist.length < 2) { g.fillStyle = '#64748b'; g.font = '11px sans-serif'; g.fillText('启动任务后自动绘制实时误差与净空曲线', 28, h / 2 + 4); return; }
+  const maxV = Math.max(1.5, ...telemHist.map(p => Math.max(p.err, p.edge, p.clr)));
+  const drawSeries = (key, color) => {
+    g.beginPath(); g.strokeStyle = color; g.lineWidth = 1.6;
+    telemHist.forEach((p, idx) => {
+      const x = (idx / Math.max(1, telemHist.length - 1)) * (w - 8) + 4;
+      const y = h - 6 - (Math.min(maxV, Math.max(0, p[key])) / maxV) * (h - 16);
+      idx === 0 ? g.moveTo(x, y) : g.lineTo(x, y);
+    });
+    g.stroke();
+  };
+  drawSeries('clr', '#22c55e');
+  drawSeries('edge', '#f59e0b');
+  drawSeries('err', '#38bdf8');
+  g.fillStyle = '#94a3b8'; g.font = '10px monospace';
+  g.fillText(`${maxV.toFixed(1)}m`, 4, 11);
+  const last = telemHist[telemHist.length - 1];
+  g.fillText(`e:${last.err.toFixed(2)}  dL:${last.edge.toFixed(2)}  clr:${last.clr.toFixed(2)}m`, 58, 11);
+}
+function togglePerception() { showPerception = !showPerception; }
+function toggleSatBasemap() {
+  basemapSrc = (basemapSrc === 'none') ? 'esri_sat' : 'none';
+  if (el('basemapSrc')) el('basemapSrc').value = basemapSrc;
+  if (el('btnSatToggle')) el('btnSatToggle').className = 'btn sm ' + (basemapSrc !== 'none' ? 'active' : 'ghost');
+}
+const canvas = el('mapCanvas');
+const ctx = canvas.getContext('2d');
+function resizeCanvas() {
+  const rect = canvas.parentElement.getBoundingClientRect();
+  canvas.width = rect.width * window.devicePixelRatio;
+  canvas.height = rect.height * window.devicePixelRatio;
+  ctx.setTransform(window.devicePixelRatio, 0, 0, window.devicePixelRatio, 0, 0);
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+function worldToScreen(e, n) {
+  const w = canvas.width / window.devicePixelRatio, h = canvas.height / window.devicePixelRatio;
+  return [w / 2 + (e - view.cx) * view.scale, h / 2 - (n - view.cy) * view.scale];
+}
+function screenToWorld(sx, sy) {
+  const w = canvas.width / window.devicePixelRatio, h = canvas.height / window.devicePixelRatio;
+  return [view.cx + (sx - w / 2) / view.scale, view.cy - (sy - h / 2) / view.scale];
+}
+
+const EARTH_R = 6378137.0;
+function enuToLatLon(e, n, oLat, oLon) { return [oLat + (n / EARTH_R) * (180 / Math.PI), oLon + (e / (EARTH_R * Math.cos(oLat * Math.PI / 180))) * (180 / Math.PI)]; }
+function latLonToTileFloat(lat, lon, z) { const rad = lat * Math.PI / 180, n = Math.pow(2, z); return [(lon + 180) / 360 * n, (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2 * n]; }
+function tileToLatLon(x, y, z) { const n = Math.pow(2, z); return [Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI, x / n * 360 - 180]; }
+function latLonToEnu(lat, lon, oLat, oLon) { return [(lon - oLon) * Math.PI / 180 * EARTH_R * Math.cos(oLat * Math.PI / 180), (lat - oLat) * Math.PI / 180 * EARTH_R]; }
+
+function drawSatelliteBasemap(w, h, origin) {
+  if (basemapSrc === 'none' || !origin) return;
+  const oLat = origin.lat, oLon = origin.lon, mPerPx = 1.0 / view.scale;
+  const z = Math.max(12, Math.min(18, Math.round(Math.log2((156543.03392 * Math.cos(oLat * Math.PI / 180)) / mPerPx))));
+  const [eMin, nMax] = screenToWorld(0, 0), [eMax, nMin] = screenToWorld(w, h);
+  const [latNW, lonNW] = enuToLatLon(eMin, nMax, oLat, oLon), [latSE, lonSE] = enuToLatLon(eMax, nMin, oLat, oLon);
+  const [tx0, ty0] = latLonToTileFloat(latNW, lonNW, z), [tx1, ty1] = latLonToTileFloat(latSE, lonSE, z);
+  const minX = Math.floor(tx0), maxX = Math.floor(tx1), minY = Math.floor(ty0), maxY = Math.floor(ty1);
+  if ((maxX - minX + 1) * (maxY - minY + 1) > 48) return;
+  ctx.save();
+  ctx.globalAlpha = parseFloat(el('basemapAlpha').value) || 0.65;
+  for (let tx = minX; tx <= maxX; tx++) {
+    for (let ty = minY; ty <= maxY; ty++) {
+      const key = `${basemapSrc}/${z}/${tx}/${ty}`;
+      let img = tileImgCache.get(key);
+      if (!img) { img = new Image(); img.src = `/api/tiles/${basemapSrc}/${z}/${tx}/${ty}.png`; tileImgCache.set(key, img); }
+      if (img.complete && img.naturalWidth > 0) {
+        const [lat0, lon0] = tileToLatLon(tx, ty, z), [lat1, lon1] = tileToLatLon(tx + 1, ty + 1, z);
+        const [e0, n0] = latLonToEnu(lat0, lon0, oLat, oLon), [e1, n1] = latLonToEnu(lat1, lon1, oLat, oLon);
+        const [sx0, sy0] = worldToScreen(e0, n0), [sx1, sy1] = worldToScreen(e1, n1);
+        ctx.drawImage(img, sx0, sy0, sx1 - sx0 + 0.6, sy1 - sy0 + 0.6);
+      }
+    }
+  }
+  ctx.restore();
+}
+
+canvas.addEventListener('mousedown', ev => {
+  if (siteEditor?.active || routeEditor?.active) return;
+  const rect = canvas.getBoundingClientRect(), sx = ev.clientX - rect.left, sy = ev.clientY - rect.top;
+  const [e, n] = screenToWorld(sx, sy);
+  if (drawMode === 'add_buoy') {
+    apiPost('/api/buoys/add', { x: Number(e.toFixed(2)), y: Number(n.toFixed(2)), radius_m: parseFloat(el('newBuoyRad').value) || 0.8, safety_buffer_m: parseFloat(el('newBuoyBuf').value) || 0.6 });
+    return;
+  }
+  if (drawMode === 'drag_buoy' && latestState) {
+    for (const b of (latestState.mission.buoys || [])) {
+      const [bsx, bsy] = worldToScreen(b.x, b.y);
+      if (Math.hypot(sx - bsx, sy - bsy) <= Math.max(16, (b.radius_m + b.safety_buffer_m) * view.scale)) { draggingBuoyId = b.id || b.name; return; }
+    }
+  }
+  if (drawMode === 'geofence') {
+    drawPoints.push([Number(e.toFixed(2)), Number(n.toFixed(2))]);
+    el('drawGfHint').textContent = `顶点: ${drawPoints.length}`;
+    return;
+  }
+  view.dragging = true; view.lastX = ev.clientX; view.lastY = ev.clientY;
+});
+window.addEventListener('mousemove', ev => {
+  if (draggingBuoyId) {
+    const rect = canvas.getBoundingClientRect(), [e, n] = screenToWorld(ev.clientX - rect.left, ev.clientY - rect.top);
+    const b = (latestState?.mission?.buoys || []).find(x => (x.id || x.name) === draggingBuoyId);
+    if (b) { b.x = Number(e.toFixed(2)); b.y = Number(n.toFixed(2)); }
+    return;
+  }
+  if (!view.dragging) return;
+  view.cx -= (ev.clientX - view.lastX) / view.scale; view.cy += (ev.clientY - view.lastY) / view.scale;
+  view.lastX = ev.clientX; view.lastY = ev.clientY;
+});
+window.addEventListener('mouseup', () => {
+  if (draggingBuoyId && latestState) {
+    const b = (latestState.mission.buoys || []).find(x => (x.id || x.name) === draggingBuoyId);
+    if (b) apiPost('/api/buoys/move', { id: draggingBuoyId, x: b.x, y: b.y });
+    draggingBuoyId = null;
+  }
+  view.dragging = false;
+});
+canvas.addEventListener('wheel', ev => { ev.preventDefault(); view.scale = Math.max(1.5, Math.min(80, view.scale * (ev.deltaY < 0 ? 1.15 : 0.87))); }, { passive: false });
+
+function autoView() {
+  if (siteEditor?.active) return siteEditor.fit();
+  if (!latestState) return;
+  const pts = [];
+  const m = latestState.mission;
+  if (routeEditor?.active) pts.push(...routeEditor.points());
+  else Object.values(m.boat_previews || {}).forEach(arr => arr.forEach(p => pts.push(p)));
+  if (!routeEditor?.active) (m.intruder_preview || []).forEach(p => pts.push(p));
+  (latestState.geofence.raw_polygon || []).forEach(p => pts.push(p));
+  if (!routeEditor?.active || !pts.length) Object.values(latestState.boats || {}).forEach(b => { if (b.connected) pts.push([b.east_m, b.north_m]); });
+  if (!pts.length) return;
+  let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
+  pts.forEach(([e, n]) => { minE = Math.min(minE, e); maxE = Math.max(maxE, e); minN = Math.min(minN, n); maxN = Math.max(maxN, n); });
+  view.cx = (minE + maxE) / 2; view.cy = (minN + maxN) / 2;
+  const w = canvas.width / window.devicePixelRatio, h = canvas.height / window.devicePixelRatio;
+  view.scale = Math.max(0.25, Math.min(60, (w - 108) / Math.max(5,maxE-minE), (h - 346) / Math.max(5,maxN-minN)));
+  view.initialized = true;
+}
+
+function drawPolyline(pts, color, dash, width) {
+  if (!pts || pts.length < 2) return;
+  ctx.save(); ctx.beginPath();
+  pts.forEach(([e, n], i) => { const [sx, sy] = worldToScreen(e, n); i === 0 ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy); });
+  ctx.setLineDash(dash); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke(); ctx.restore();
+}
+
+function drawBoatIcon(e, n, yaw, color, label, armed = true, perc = false) {
+  const [sx, sy] = worldToScreen(e, n);
+  if (perc && showPerception) {
+    ctx.save(); ctx.beginPath(); ctx.arc(sx, sy, 15.0 * view.scale, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(56,189,248,0.10)'; ctx.setLineDash([3, 4]); ctx.stroke(); ctx.restore();
+  }
+  // 真实 70cm x 30cm 尖艏方艉船型 (放大时 1:1 真实比例，缩小时保持最小可读像素)
+  const halfL = Math.max(9.0, 0.35 * view.scale);
+  const halfW = Math.max(4.0, 0.15 * view.scale);
+  const shoulderX = halfL * 0.30;
+  ctx.save(); ctx.translate(sx, sy); ctx.rotate(-yaw);
+  ctx.beginPath();
+  ctx.moveTo(halfL, 0);
+  ctx.lineTo(shoulderX, -halfW);
+  ctx.lineTo(-halfL, -halfW);
+  ctx.lineTo(-halfL, halfW);
+  ctx.lineTo(shoulderX, halfW);
+  ctx.closePath();
+  ctx.fillStyle = color; ctx.fill(); ctx.strokeStyle = armed ? '#fff' : '#64748b'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.restore();
+  ctx.save(); ctx.font = '600 12px sans-serif'; ctx.strokeStyle='#06131f'; ctx.lineWidth=4;
+  ctx.strokeText(label, sx + halfL + 4, sy - 6);
+  ctx.fillStyle='#f8fafc'; ctx.fillText(label, sx + halfL + 4, sy - 6); ctx.restore();
+}
+
+function drawMap() {
+  const w = canvas.width / window.devicePixelRatio, h = canvas.height / window.devicePixelRatio;
+  ctx.clearRect(0, 0, w, h);
+  if (latestState) drawSatelliteBasemap(w, h, latestState.origin);
+
+  const step = view.scale > 34 ? 2 : view.scale > 13 ? 5 : (view.scale > 6 ? 10 : 20);
+  const [eMin, nMax] = screenToWorld(0, 0), [eMax, nMin] = screenToWorld(w, h);
+  ctx.strokeStyle = basemapSrc === 'none' ? 'rgba(148,163,184,0.09)' : 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = 1; ctx.font = '10px monospace'; ctx.fillStyle = 'rgba(148,163,184,0.48)';
+  for (let e = Math.floor(eMin / step) * step; e <= eMax; e += step) {
+    const [sx] = worldToScreen(e, 0); ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, h); ctx.stroke(); ctx.fillText(e + 'E', sx + 3, h - 6);
+  }
+  for (let n = Math.floor(nMin / step) * step; n <= nMax; n += step) {
+    const [, sy] = worldToScreen(0, n); ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(w, sy); ctx.stroke(); ctx.fillText(n + 'N', 6, sy - 3);
+  }
+
+  if (siteEditor?.active) return siteEditor.draw();
+  const boatColors = { usv0: '#38bdf8', usv1: '#22c55e', usv2: '#f59e0b', usv3: '#ef4444' };
+
+  if (replay.active && replay.frames.length) {
+    if (replay.playing) {
+      const now = performance.now();
+      if (now - replay.lastTick >= 100 / replay.speed) {
+        replay.lastTick = now; replay.idx = (replay.idx + 1) % replay.frames.length; el('replaySlider').value = replay.idx;
+      }
+    }
+    const f = replay.frames[replay.idx];
+    el('replayTimeLbl').textContent = `${f.t.toFixed(1)}s`;
+    const gf = replay.meta.geofence || {};
+    if (gf.raw_polygon && gf.raw_polygon.length >= 3) drawPolyline([...gf.raw_polygon, gf.raw_polygon[0]], '#ef4444', [6, 4], 1.6);
+    ['usv0', 'usv1', 'usv2', 'usv3'].forEach(bid => {
+      const trail = []; for (let k = 0; k <= replay.idx; k++) { const bf = replay.frames[k].boats[bid]; if (bf) trail.push([bf.e, bf.n]); }
+      drawPolyline(trail, boatColors[bid], [], 2.2);
+      const cur = f.boats[bid]; if (cur) drawBoatIcon(cur.e, cur.n, cur.yaw, boatColors[bid], `${bid}`, true, bid !== 'usv3');
+    });
+    if (f.boats.usv0 && f.boats.usv1 && f.boats.usv2) {
+      drawPolyline([[f.boats.usv0.e, f.boats.usv0.n], [f.boats.usv1.e, f.boats.usv1.n], [f.boats.usv2.e, f.boats.usv2.n], [f.boats.usv0.e, f.boats.usv0.n]], 'rgba(255,255,255,0.55)', [], 1.5);
+    }
+    return;
+  }
+
+  if (!latestState) return;
+  const st = latestState, gf = st.geofence;
+
+  if (gf.raw_polygon && gf.raw_polygon.length >= 3) {
+    ctx.save(); ctx.beginPath();
+    gf.raw_polygon.forEach(([e, n], i) => { const [sx, sy] = worldToScreen(e, n); i === 0 ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy); });
+    ctx.closePath(); ctx.fillStyle = gf.enabled ? 'rgba(34,197,94,0.06)' : 'rgba(148,163,184,0.03)'; ctx.fill();
+    ctx.setLineDash([7, 5]); ctx.strokeStyle = gf.enabled ? '#ef4444' : '#64748b'; ctx.lineWidth = 1.6; ctx.stroke();
+    // 标注电子围栏各边真实米数 (如 25.0m × 5.0m) 及主航道方向箭头
+    ctx.setLineDash([]); ctx.font = 'bold 10.5px monospace'; ctx.fillStyle = 'rgba(248,113,113,0.9)';
+    let longestEdge = null, maxLen = 0;
+    for (let i = 0; i < gf.raw_polygon.length; i++) {
+      const p1 = gf.raw_polygon[i], p2 = gf.raw_polygon[(i + 1) % gf.raw_polygon.length];
+      const lenM = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+      if (lenM > maxLen) { maxLen = lenM; longestEdge = [p1, p2]; }
+      if (lenM >= 2.0) {
+        const [mx, my] = worldToScreen((p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2);
+        ctx.fillText(lenM.toFixed(1) + 'm', mx - 14, my - 4);
+      }
+    }
+    if (longestEdge && maxLen >= 8.0) {
+      const cxE = gf.raw_polygon.reduce((a, p) => a + p[0], 0) / gf.raw_polygon.length;
+      const cxN = gf.raw_polygon.reduce((a, p) => a + p[1], 0) / gf.raw_polygon.length;
+      const rotRad = ((st.mission.transform && st.mission.transform.rotation_deg) || 0) * Math.PI / 180;
+      const [ax0, ay0] = worldToScreen(cxE - Math.cos(rotRad) * 2.2, cxN - Math.sin(rotRad) * 2.2);
+      const [ax1, ay1] = worldToScreen(cxE + Math.cos(rotRad) * 2.2, cxN + Math.sin(rotRad) * 2.2);
+      ctx.strokeStyle = 'rgba(56,189,248,0.45)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(ax0, ay0); ctx.lineTo(ax1, ay1); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (st.two_point_a && typeof st.two_point_a.e === 'number') {
+    const [asx, asy] = worldToScreen(st.two_point_a.e, st.two_point_a.n);
+    ctx.save(); ctx.fillStyle = '#a78bfa'; ctx.beginPath(); ctx.arc(asx, asy, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 11px sans-serif'; ctx.fillText('起点A', asx + 8, asy + 4); ctx.restore();
+  }
+  if (gf.safe_polygon && gf.safe_polygon.length >= 3) drawPolyline([...gf.safe_polygon, gf.safe_polygon[0]], gf.enabled ? '#22c55e' : '#64748b', [4, 4], 1.3);
+  if (gf.teaching && gf.teaching_samples && gf.teaching_samples.length >= 2) drawPolyline(gf.teaching_samples, '#a78bfa', [], 2.4);
+
+  (st.mission.buoys || []).forEach(b => {
+    const [sx, sy] = worldToScreen(b.x, b.y);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(sx, sy, (b.radius_m + b.safety_buffer_m) * view.scale, 0, Math.PI * 2);
+    ctx.strokeStyle = b.source === 'custom' ? '#a78bfa' : '#f97316'; ctx.setLineDash([4, 3]); ctx.lineWidth = 1.4; ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(sx, sy, Math.max(5, b.radius_m * view.scale), 0, Math.PI * 2);
+    ctx.fillStyle = b.source === 'custom' ? 'rgba(167,139,250,0.85)' : 'rgba(239,68,68,0.85)'; ctx.fill();
+    ctx.fillStyle = '#fde68a'; ctx.font = '11px sans-serif'; ctx.fillText(b.name, sx + 8, sy - 6); ctx.restore();
+  });
+
+  if (!routeEditor?.active) {
+    drawPolyline(st.mission.center_preview, 'rgba(148,163,184,0.22)', [3, 5], 1.0);
+    Object.entries(st.mission.boat_previews || {}).forEach(([bid, pts]) => drawPolyline(pts, (boatColors[bid] || '#fff') + '91', [6, 5], 1.45));
+    drawPolyline(st.mission.intruder_preview, 'rgba(255,104,118,0.72)', [6, 4], 1.3);
+    Object.entries(st.trails || {}).forEach(([bid, pts]) => drawPolyline(pts, boatColors[bid] || '#fff', [], 2.3));
+  
+  }
+  const bs = st.boats || {};
+  const actBoats = (st.mission.active_boats || []).filter(id=>bs[id]?.connected);
+  if (!routeEditor?.active && st.mission.mission_mode === 'formation' && actBoats.length === 2 && bs[actBoats[0]] && bs[actBoats[1]]) {
+    const ba = bs[actBoats[0]], bb = bs[actBoats[1]];
+    drawPolyline([[ba.east_m, ba.north_m], [bb.east_m, bb.north_m]], 'rgba(248,250,252,0.82)', [], 1.9);
+    const [mx, my] = worldToScreen((ba.east_m + bb.east_m) / 2, (ba.north_m + bb.north_m) / 2);
+    ctx.save(); ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 11px monospace';
+    ctx.fillText(Math.hypot(ba.east_m - bb.east_m, ba.north_m - bb.north_m).toFixed(2) + 'm', mx + 6, my - 5); ctx.restore();
+  } else if (!routeEditor?.active && st.mission.mission_mode === 'formation' && actBoats.length >= 3 && bs[actBoats[0]] && bs[actBoats[1]] && bs[actBoats[2]]) {
+    const b0 = bs[actBoats[0]], b1 = bs[actBoats[1]], b2 = bs[actBoats[2]];
+    drawPolyline([[b0.east_m, b0.north_m], [b1.east_m, b1.north_m], [b2.east_m, b2.north_m], [b0.east_m, b0.north_m]], 'rgba(248,250,252,0.78)', [], 1.8);
+  }
+
+  // IDLE / STAGING 阶段绘制四船起航集结目标点 (S0..S3) 与实时引导线
+  if (!routeEditor?.active && ['IDLE','STAGING','PAUSED'].includes(st.state)) {
+    Object.entries(st.start_slots || {}).forEach(([bid, [se, sn]]) => {
+      const [sx, sy] = worldToScreen(se, sn);
+      const col = boatColors[bid] || '#38bdf8';
+      ctx.save();
+      ctx.strokeStyle = col; ctx.setLineDash([3, 3]); ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(sx, sy, 8, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = col; ctx.font = 'bold 10px monospace';
+      ctx.fillText(boatNames[bid] + '起', sx - 6, sy + 18);
+      const cur = bs[bid];
+      if (cur && cur.connected) {
+        const distM = Math.hypot(se - cur.east_m, sn - cur.north_m);
+        if (distM > 0.65) {
+          const [bx, by] = worldToScreen(cur.east_m, cur.north_m);
+          ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(sx, sy); ctx.stroke();
+          ctx.fillText(distM.toFixed(1) + 'm', (bx + sx) / 2 + 4, (by + sy) / 2 - 4);
+        }
+      }
+      ctx.restore();
+    });
+  }
+
+  Object.entries(st.dock_slots || {}).forEach(([bid, [de, dn]]) => {
+    const [sx, sy] = worldToScreen(de, dn);
+    ctx.save(); ctx.strokeStyle = '#38bdf8'; ctx.setLineDash([3, 3]); ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(sx, sy, 9, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#38bdf8'; ctx.font = '10px sans-serif'; ctx.fillText(`Dock:${bid}`, sx + 11, sy + 4); ctx.restore();
+  });
+
+  if (drawPoints.length) {
+    drawPolyline(drawPoints, '#a78bfa', [4, 3], 2.0);
+    drawPoints.forEach(([e, n], idx) => { const [sx, sy] = worldToScreen(e, n); ctx.fillStyle = '#a78bfa'; ctx.beginPath(); ctx.arc(sx, sy, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = '#fff'; ctx.fillText(String(idx + 1), sx + 6, sy - 4); });
+  }
+
+  Object.entries(bs).forEach(([bid, b]) => {
+    if (!b.connected) return;
+    ctx.save();
+    if (!st.participants.includes(bid)) ctx.globalAlpha = .45;
+    const tag = boatNames[bid] + ((st.degraded_boats || []).includes(bid) ? ' [隔离]' : '');
+    drawBoatIcon(b.east_m, b.north_m, b.yaw_rad, b.color || '#38bdf8', tag, b.armed, bid !== 'usv3' || actBoats.includes('usv3'));
+    ctx.restore();
+  });
+  routeEditor?.draw(boatColors);
+}
+
+function renderUI(st) {
+  latestState = st;
+  if (!view.initialized) autoView();
+
+  if (st.events && st.events.length) {
+    const newest = st.events[0];
+    if (newest.seq && newest.seq > lastSpokenSeq) {
+      if (lastSpokenSeq > 0 && newest.voice) speakZh(newest.voice);
+      lastSpokenSeq = newest.seq;
+    }
+  }
+
+  const rm = st.run_mode || (st.sim_mode ? 'sim' : 'real');
+  el('modeBadge').textContent = rm === 'hitl' ? 'HITL 硬件在环' : (rm === 'sim' ? 'SIM 6-DOF' : 'REAL 实船');
+  el('modeBadge').className = 'pill ' + (rm === 'sim' ? 'sim' : (rm === 'hitl' ? 'ok' : 'real'));
+  el('hitlBanner').style.display = rm === 'hitl' ? 'block' : 'none';
+
+  if (!uiSyncedOnce) {
+    uiSyncedOnce = true;
+    const he = st.hydro_env || {};
+    if (typeof he.wave_height_m === 'number') { el('hWaveH').value = he.wave_height_m; el('lblWaveH').textContent = he.wave_height_m.toFixed(2) + ' m'; }
+    if (typeof he.wind_speed_mps === 'number') el('hWind').value = he.wind_speed_mps;
+    if (typeof he.wave_dir_deg === 'number') el('hWaveDir').value = he.wave_dir_deg;
+    const pm = st.params || {};
+    if (pm.fault_policy) el('pFaultPolicy').value = pm.fault_policy;
+    if (typeof pm.low_battery_v === 'number') el('pLowBat').value = pm.low_battery_v;
+    if (typeof pm.kp_pos === 'number') { el('pKp').value = pm.kp_pos; el('lblKp').textContent = pm.kp_pos.toFixed(2); }
+    if (typeof pm.lookahead_s === 'number') { el('pLook').value = pm.lookahead_s; el('lblLook').textContent = pm.lookahead_s.toFixed(2) + 's'; }
+    if (typeof pm.avoid_gain_intruder === 'number') { el('pGainIntr').value = pm.avoid_gain_intruder; el('lblGainIntr').textContent = pm.avoid_gain_intruder.toFixed(1); }
+    if (typeof pm.avoid_gain_buoy === 'number') { el('pGainBuoy').value = pm.avoid_gain_buoy; el('lblGainBuoy').textContent = pm.avoid_gain_buoy.toFixed(1); }
+    const tr = (st.mission && st.mission.transform) || {};
+    if (tr.tracking_mode && el('trackingMode')) el('trackingMode').value = tr.tracking_mode;
+    // 室外实船模式默认自动开启 Esri WGS-84 卫星影像底图（无偏坐标）
+    if (rm === 'real' && basemapSrc === 'none') {
+      basemapSrc = 'esri_sat';
+      if (el('basemapSrc')) el('basemapSrc').value = 'esri_sat';
+      if (el('btnSatToggle')) el('btnSatToggle').className = 'btn sm active';
+    }
+  }
+
+  el('boatConnectionSettings').hidden = st.run_mode !== 'real';
+  const sb = el('stateBadge');
+  sb.textContent = phases[st.state] || st.state;
+  sb.className = 'pill ' + (st.state === 'RUNNING' ? 'ok' : (st.state === 'EMERGENCY_HOLD' || st.state === 'PAUSED_BY_RC' ? 'err' : (st.state === 'STAGING' || st.state === 'RETURNING' ? 'warn' : '')));
+
+  if (st.plan_token !== el('gfMargin').dataset.token) {
+    el('gfMargin').dataset.token = st.plan_token;
+    el('gfMargin').value = st.geofence.margin_m;
+    el('siteAzDeg').value = st.mission.transform.rotation_deg.toFixed(1);
+  }
+  const gfb = el('gfBadge'), gfVal = st.geofence_validation || {};
+  if (routeEditor?.active) {
+    gfb.textContent = '航线草稿 · 未应用'; gfb.className = 'pill warn';
+  } else if (!st.geofence.enabled) {
+    gfb.textContent = st.geofence.teaching ? `示教中(${st.geofence.teaching_sample_count})` : '围栏: 未启用';
+    gfb.className = 'pill ' + (st.geofence.teaching ? 'warn' : '');
+  } else if (gfVal.routes && !gfVal.routes.valid) {
+    gfb.textContent = '航线未通过'; gfb.className = 'pill err';
+  } else if (gfVal.valid && st.run_mode==='real' && st.geofence.source?.startsWith('yaml:')) {
+    gfb.textContent='模板围栏 · 待核对'; gfb.className='pill warn';
+  } else if (gfVal.valid) { gfb.textContent = `围栏通过(${gfVal.min_clearance_m}m)`; gfb.className = 'pill ok'; }
+  else { gfb.textContent = `围栏越界(${gfVal.num_outside})`; gfb.className = 'pill err'; }
+
+  const phaseTxt = st.current_phase ? ` · ${st.current_phase}` : '';
+  const sceneLabel = {S1_head_on:'S1 正面对遇',S2_starboard_oblique:'S2 右舷斜切',S3_head_on_weave:'S3 蛇形穿插',formation_only_no_intruder:'三船纯编队'};
+  const name = st.mission.mission_name.replace(/^5x25m_/, '');
+  el('missionTitle').textContent = routeEditor?.active ? '分船航线' : sceneLabel[name] || name;
+  el('missionTitle').title = st.mission.mission_name + phaseTxt;
+  el('timeDisplay').textContent = routeEditor?.active ? '编辑中' : `${st.sim_time_s.toFixed(1)} / ${st.duration_s.toFixed(1)} s`;
+  el('progressBar').style.width = (routeEditor?.active ? 0 : st.progress_pct) + '%';
+  el('recBadge').style.display = st.recording && st.recording.recording ? 'inline-flex' : 'none';
+  el('morphStatus').textContent = `${st.morph.shape} (${st.morph.radius_scale}x)`;
+
+  el('simRcQuick').style.display = st.sim_mode ? 'flex' : 'none';
+  el('simStickAcc').style.display = st.sim_mode ? 'block' : 'none';
+  el('simDistInner').style.display = st.sim_mode ? 'block' : 'none';
+  el('hydroEnvAcc').style.display = (rm === 'sim' || rm === 'hitl') ? 'block' : 'none';
+  el('realOriginCard').style.display = rm === 'real' ? 'flex' : 'none';
+  el('btnResetStart').style.display = (rm === 'sim' || rm === 'hitl') ? 'inline-flex' : 'none';
+
+  syncInputsFromTransform(st.mission.transform);
+
+  const cBuoys = (st.mission.buoys || []).filter(b => b.source === 'custom');
+  const key = JSON.stringify(cBuoys);
+  if (key !== buoySignature) {
+    buoySignature = key;
+  el('buoyList').innerHTML = cBuoys.length
+    ? cBuoys.map(b => `<div class="row" style="justify-content:space-between;"><span>${b.name} (${b.x}, ${b.y})</span><button class="btn sm danger" onclick="apiPost('/api/buoys/delete',{id:'${b.id}'})">删</button></div>`).join('')
+    : '点击「放浮标」或「拖浮标」可在地图直接编辑';
+  }
+
+  el('teachInfo').textContent = st.geofence.teaching
+    ? `正在采集 ${st.geofence.teaching_boat_id} 轨迹（${st.geofence.teaching_sample_count} 点）...`
+    : (st.geofence.enabled ? `围栏生效（安全面积 ${st.geofence.area_safe_m2} m²，${gfVal.valid ? '轨迹全部合规' : `越界 ${gfVal.num_outside} 点，请点适配`}）` : '未启用围栏（可用两点定场地或单船跑圈自动生成）');
+
+  const fg = el('fieldGuideHint');
+  if (fg) {
+    if (!st.geofence.enabled) fg.textContent = '指引 ①：先标定电子围栏（两点定场地或跑圈示教）';
+    else if (!gfVal.valid) fg.textContent = '指引 ①：轨迹超出围栏，请点「适配围栏」';
+    else if (st.state === 'STAGING') fg.textContent = `指引 ③：参与船正在集结（最大距 ${(st.metrics.staging_max_err_m || 0).toFixed(1)}m）`;
+    else if (st.state === 'RUNNING') fg.textContent = '指引 ④：任务执行中（随时可拨 CH5 接管或按 Esc 急停）';
+    else if (st.metrics && st.metrics.staging_ready) fg.textContent = '指引 ④：集结完成，确认程序档和解锁后启动';
+    else fg.textContent = '指引 ②：围栏合规 → 确认参与船 GUIDED+ARM → 点「集结」或「集结并启动」';
+  }
+
+  const qgc = st.qgc || {};
+  if (qgc.active_boat && el('qgcStatus')) {
+    const links = qgc.links || {};
+    const rxList = ['usv0', 'usv1', 'usv2', 'usv3'].filter(b => links[b] && links[b].receiving);
+    el('qgcStatus').textContent = qgc.active_boat === 'none' ? `已收包 ${rxList.length}/4` : `已连 ${qgc.active_boat}`;
+    ['none', 'usv0', 'usv1', 'usv2', 'usv3'].forEach(k => {
+      const btn = el('qgcBtn_' + k);
+      if (!btn) return;
+      btn.className = 'btn sm ' + (qgc.active_boat === k ? 'success' : (k !== 'none' && links[k] && links[k].receiving ? 'primary' : ''));
+    });
+    el('qgcHint').textContent = qgc.active_boat === 'none'
+      ? `MAVLink 收流在线: ${rxList.length ? rxList.join(', ') : '等待实船 MAVROS'}（点船号即转发至 QGC 14550）`
+      : `正在将 ${qgc.active_boat} 双向转发至 QGC (${qgc.qgc_target})，打开 QGC 即可见飞控！`;
+  }
+
+  const m = st.metrics || {};
+  el('mMeanErr').textContent = `${(m.mean_err_m ?? 0).toFixed(2)} m`;
+  el('mInterMin').textContent = m.min_inter_usv_m < 100 ? m.min_inter_usv_m.toFixed(2) + ' m' : '--';
+  el('mInterMin').style.color = m.min_inter_usv_m < 1.0 ? 'var(--red)' : (m.min_inter_usv_m < 1.45 ? 'var(--amber)' : 'var(--green)');
+  el('mObsMin').textContent = m.min_obstacle_clearance_m < 100 ? m.min_obstacle_clearance_m.toFixed(2) + ' m' : '--';
+  el('mObsMin').style.color = m.min_obstacle_clearance_m < 0.2 ? 'var(--red)' : (m.min_obstacle_clearance_m < 0.6 ? 'var(--amber)' : 'var(--green)');
+  el('mWallMin').textContent = m.min_wall_clearance_m < 100 ? m.min_wall_clearance_m.toFixed(2) + ' m' : '--';
+  el('mWallMin').style.color = m.min_wall_clearance_m < 0.15 ? 'var(--red)' : (m.min_wall_clearance_m < 0.4 ? 'var(--amber)' : 'var(--green)');
+  const ed = m.edge_lengths_m || {};
+  el('mEdges').textContent = ed.d01
+    ? `${ed.d01.toFixed(2)} / ${ed.d12.toFixed(2)} / ${ed.d20.toFixed(2)}m`
+    : (ed.pair ? `双船距 ${ed.pair.toFixed(2)} m` : '--');
+
+  if (!boatChipsDirty) {
+    const curSet = new Set(st.mission.active_boats || []);
+    if (st.mission.intruder_preview && st.mission.intruder_preview.length) curSet.add('usv3');
+    selectedBoatSet = curSet;
+  }
+  renderBoatChips(st);
+
+  // 更新 4 步室外向导进度条
+  const s1 = el('stp1'), s2 = el('stp2'), s3 = el('stp3'), s4 = el('stp4');
+  if (s1 && s2 && s3 && s4) {
+    const actList = st.participants;
+    const allOnline = actList.length > 0 && actList.every(b => st.boats[b] && st.boats[b].connected);
+    const gfReady = st.geofence.enabled && gfVal.valid;
+    const stageReady = !!(st.metrics && st.metrics.staging_ready);
+    s1.className = 'step-pill ' + (allOnline ? 'done' : 'now');
+    s2.className = 'step-pill ' + (gfReady ? 'done' : (allOnline ? 'now' : ''));
+    s3.className = 'step-pill ' + ((stageReady || st.state === 'RUNNING' || st.state === 'COMPLETED') ? 'done' : (gfReady ? 'now' : ''));
+    s4.className = 'step-pill ' + (st.state === 'COMPLETED' ? 'done' : ((st.state === 'RUNNING' || stageReady) ? 'now' : ''));
+  }
+
+  const gh = (m.gps_health) || {};
+  const gb = el('gpsHealthBadge');
+  if (gb) {
+    if (rm === 'sim' || rm === 'hitl') {
+      gb.textContent = 'GPS 仿真'; gb.className = 'pill sim';
+    } else if (gh.quality === 'ok') {
+      gb.textContent = `GPS 优 (${gh.min_satellites}星 H:${gh.worst_hdop})`; gb.className = 'pill ok';
+    } else if (gh.quality === 'warn') {
+      gb.textContent = `GPS 偏飘 (${gh.min_satellites}星 H:${gh.worst_hdop})`; gb.className = 'pill warn';
+    } else {
+      gb.textContent = `GPS 弱 (${gh.min_satellites || 0}星)`; gb.className = 'pill err';
+    }
+  }
+
+  const ab = el('auditBadge'), aud = m.protocol_audit || {};
+  if (st.state === 'COMPLETED' && typeof aud.passed === 'boolean') {
+    ab.style.display = 'inline-flex';
+    ab.className = 'pill ' + (aud.passed ? 'ok' : 'err');
+    ab.textContent = aud.passed ? `协议通过 (RMSE ${aud.rmse_m}m)` : `协议复核 (RMSE ${aud.rmse_m}m)`;
+  } else {
+    ab.style.display = 'none';
+  }
+
+  if (st.state === 'RUNNING') {
+    if (st.sim_time_s < lastTelemSimT) telemHist = [];
+    if (st.sim_time_s !== lastTelemSimT) {
+      lastTelemSimT = st.sim_time_s;
+      const safeClr = Math.min(m.min_obstacle_clearance_m < 100 ? m.min_obstacle_clearance_m : 3.0, m.min_wall_clearance_m < 100 ? m.min_wall_clearance_m : 3.0);
+      telemHist.push({ err: m.mean_err_m || 0, edge: m.edge_err_rms_m || 0, clr: Math.max(0, safeClr) });
+      if (telemHist.length > 220) telemHist.shift();
+      if (el('telemDrawer').classList.contains('open')) drawTelemChart();
+    }
+  } else if (st.state === 'IDLE' && lastTelemSimT > 0) {
+    lastTelemSimT = -1;
+  }
+
+  if (viewMode === '3d') {
+    const env = st.hydro_env || {};
+    const lines = [`Hs=${(env.wave_height_m || 0).toFixed(2)}m · 风 ${(env.wind_speed_mps || 0).toFixed(1)}m/s`];
+    Object.entries(st.boats || {}).forEach(([bid, b]) => {
+      if (b.connected) lines.push(`${bid} R:${b.roll_deg.toFixed(1)}° P:${b.pitch_deg.toFixed(1)}° Z:${b.heave_m.toFixed(2)}m PWM(${b.pwm_left}/${b.pwm_right})`);
+    });
+    el('hud3d').innerHTML = lines.map(l => `<div>${l}</div>`).join('');
+  }
+
+  renderFleet(st);
+  el('statusTicker').textContent = st.status_message || '就绪';
+  el('statusTicker').title = st.status_message || '查看事件';
+  const newestEvent = st.events?.[0];
+  const keyEvent = newestEvent && newestEvent.seq+'-'+newestEvent.ts;
+  if (lastEvent !== keyEvent) {
+    lastEvent = keyEvent;
+    const log = el('eventLog');
+    const scroll = log.scrollTop, height = log.scrollHeight;
+    log.replaceChildren(...st.events.map(e => {
+      const item = document.createElement('div');
+      item.className = 'ev-'+e.level;
+      item.textContent = '['+e.ts+'] '+e.msg;
+      return item;
+    }));
+    if (scroll>0) log.scrollTop = scroll + log.scrollHeight - height;
+  }
+  for (const [id, name] of Object.entries(scenes)) {
+    const btn = document.querySelector(`[onclick="loadBundled('${id}')"]`);
+    if (!btn) continue;
+    btn.classList.add('scene');
+    btn.classList.toggle('chosen', st.mission.mission_name.endsWith(name));
+  }
+}
+
+function renderFleet(st) {
+  const cards = el('boatCards'), strip = el('fleetStrip');
+  if (cards.dataset.mode !== st.run_mode) {
+    cards.replaceChildren();
+    strip.replaceChildren();
+    cards.dataset.mode=st.run_mode;
+    for (const bid of Object.keys(boatNames)) {
+      const tile = document.createElement('button');
+      tile.className = 'ship';
+      tile.id = 'ship_'+bid;
+      tile.innerHTML = `<b>${boatNames[bid]} <small>${bid}</small><em></em></b><span></span>`;
+      tile.onclick = () => {
+        if (el('sidebar').classList.contains('collapsed')) toggleSidebar();
+        switchTab('fleet',document.querySelectorAll('.seg-tab')[1]);
+        el('boat_'+bid).scrollIntoView({block:'nearest'});
+      };
+      strip.appendChild(tile);
+      const card = document.createElement('div');
+      card.className = 'boat-card';
+      card.id = 'boat_'+bid;
+      card.innerHTML = `<div class="boat-head">${boatNames[bid]} · ${bid}<span class="pill"></span></div>
+        <div class="boat-meta"></div><div class="hint"></div><div class="row"></div>`;
+      const commands = st.sim_mode ?
+        [['GUIDED',()=>simRc(bid,1951,null)],['STEER',()=>simRc(bid,1501,null)],['ACRO',()=>simRc(bid,1051,null)],
+         ['上锁',()=>simRc(bid,null,latestState.boats[bid].armed?1951:1051)]] :
+        [['HOLD',()=>apiPost('/api/fleet/mode',{boat_id:bid,mode:'HOLD'})],
+         ['上锁',()=>apiPost('/api/fleet/arm',{boat_id:bid,arm:false})]];
+      for (const [label, action] of commands) {
+        const btn = document.createElement('button');
+        btn.textContent = label; btn.className = 'btn sm'; btn.onclick=action;
+        card.lastChild.appendChild(btn);
+      }
+      cards.appendChild(card);
+    }
+  }
+  for (const [bid, b] of Object.entries(st.boats)) {
+    const card = el('boat_'+bid), tile = el('ship_'+bid);
+    if (!card || !tile) continue;
+    const fault = st.issues[bid];
+    const ack = st.hold_status[bid];
+    const pending = ['offline','pending','timeout'].includes(ack);
+    const badge = card.querySelector('.pill');
+    badge.className = 'pill ' + (!b.connected || pending ? 'err' : fault ? 'warn' : 'ok');
+    badge.textContent = b.connected ? b.mode+' · '+(b.armed?'已解锁':'已上锁') : '离线';
+    card.style.borderLeftColor=b.color;
+    const voltage = b.battery_v > 1 ? b.battery_v.toFixed(1)+' V' : '电压未知';
+    const telem = b.connected ? `${b.speed_mps.toFixed(2)} m/s　${voltage}　${b.rtt_ms} ms` : '等待遥测';
+    const detail = b.connected && b.source_mode==='real' && b.gps_age_s > 2 ? '定位过期' : b.connected ? `GPS F${b.gps_fix} · ${b.satellites} 星 · HDOP ${b.hdop}` : '';
+    const fc = ['real','hitl'].includes(b.source_mode) ? (b.fc_connected && b.fc_age_s <= 2 && b.connected ? '飞控在线' : '飞控未确认') : '模拟';
+    card.querySelector('.boat-meta').textContent = telem;
+    card.querySelector('.hint').textContent = [fc,detail,holds[ack],fault].filter(Boolean).join(' / ');
+    const buttons = card.querySelectorAll('button');
+    if (st.sim_mode) buttons[3].textContent=b.armed?'上锁':'解锁';
+    buttons.forEach((btn,i)=>{
+      btn.className='btn sm '+(btn.textContent==='上锁'?'danger':btn.textContent==='解锁'?'success':btn.textContent==='HOLD'?'warn':b.mode===btn.textContent?'active':'');
+    });
+    const active = st.participants.includes(bid);
+    tile.style.setProperty('--boat',b.color);
+    tile.classList.toggle('inactive',!active && !ack);
+    tile.classList.toggle('problem',pending || (!ack && !!fault));
+    tile.querySelector('em').textContent=holds[ack] || (!b.connected?'离线':!active?'旁观':fault?'待检查':b.mode);
+    tile.querySelector('span').textContent = b.connected ? `${b.speed_mps.toFixed(2)} m/s　${voltage}` : '暂无遥测';
+    tile.title = card.querySelector('.hint').textContent;
+  }
+}
+
+async function poll() {
+  const version = changeVersion;
+  const sent = performance.now();
+  try {
+    const res = await fetch('/api/state',{cache:'no-store',signal:AbortSignal.timeout(1800)});
+    const data = await res.json();
+    if (data.ok && version === changeVersion) {
+      incompatible = !data.data?.participants || !data.data?.hold_status || !data.data?.issues;
+      if (incompatible) {lastGood=-Infinity;refreshingSite=false;return;}
+      renderUI(data.data);
+      lastGood=sent;
+      refreshingSite=false;
+    }
+  } catch (error) { console.warn('上位机状态刷新失败',error); }
+  finally {
+    lockControls();
+    setTimeout(poll,version===changeVersion?220:0);
+  }
+}
+</script>
+<script src="/static/site_editor.js"></script>
+<script src="/static/route_editor.js"></script>
+<script>
+siteEditor = createSiteEditor();
+routeEditor = createRouteEditor();
+setInterval(lockControls, 500);
+function animLoop() {
+  if (!document.hidden) {
+    if (viewMode === '3d') viewer3d.render(latestState);
+    else drawMap();
+  }
+  requestAnimationFrame(animLoop);
+}
+requestAnimationFrame(animLoop);
+lockControls();
+poll();
+</script>
+</body>
+</html>

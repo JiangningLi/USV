@@ -1,0 +1,7 @@
+# Ensure Linux onboard scripts and Python sources always stay LF across Windows/macOS
+*.sh text eol=lf
+*.py text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+*.bat text eol=crlf

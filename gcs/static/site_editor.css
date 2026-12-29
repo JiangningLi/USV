@@ -1,0 +1,57 @@
+#sitePanel, #siteTools, #siteTag, #siteGuide {display:none}
+body.planning .map-wrap > :not(#mapCanvas,#alertLine,#siteTools,#siteTag,#siteGuide,.north),
+body.planning #sidebar > :not(#sitePanel), body.planning #gfBadge {display:none!important}
+body.planning #sitePanel {
+  display:flex; flex:1; flex-direction:column; gap:12px; padding:16px 12px 0;
+  min-height:0; overflow-y:auto; font-variant-numeric:tabular-nums
+}
+body.planning #mapCanvas {touch-action:none}
+body.planning #siteTools, body.planning #siteTag, body.planning #siteGuide {
+  display:flex; position:absolute; z-index:12; align-items:center; gap:6px;
+  background:#071622eb; box-shadow:0 4px 18px #0003
+}
+body.planning .north {top:78px;right:22px;z-index:10}
+body.planning #alertLine {top:70px}
+#siteTag {top:16px;left:16px;padding:10px 14px;color:#ffd387;font-weight:600;pointer-events:none}
+#siteTools {right:16px;top:16px;padding:4px}
+#siteGuide {bottom:16px;left:50%;transform:translateX(-50%);flex-direction:column;padding:10px 16px;
+  pointer-events:none;white-space:nowrap;color:#afc5d5;font-size:12px}
+#siteReadout {font-variant-numeric:tabular-nums;color:#e9faff;font-size:14px}
+#siteSettings {display:none}
+#sitePanel .hint {line-height:1.6}
+#sitePanel .field {display:flex;flex-direction:column;gap:5px}
+#sitePanel input {width:100%;font-size:14px;min-width:0}
+#sitePanel .card {gap:11px}
+#sitePanel button {min-height:32px}
+#siteActions {margin-top:auto;display:grid;grid-template-columns:1fr 1.35fr;gap:8px;
+  position:sticky;bottom:0;background:var(--surface);padding:12px 0;border-top:1px solid var(--border)}
+#siteApply, #siteOpen {background:#62dfec;color:#082832;border-color:#91f1fa;font-weight:700}
+#siteCheck {font-size:16px;font-weight:650;color:#53e3b1}
+#siteCheck.bad {color:#ff9699}
+#siteArea {color:#65deec;font-weight:500}
+#sitePosition {white-space:pre-line}
+@media(max-width:900px) {
+  #siteSettings {display:block}
+  #sitePanel {padding-top:10px}
+  #siteTools {right:8px;top:8px;gap:2px}
+  #siteTag {left:8px;top:8px;font-size:11px;padding:9px}
+  #siteGuide {width:calc(100% - 16px);white-space:normal;text-align:center}
+  #siteGuide span {font-size:11px}
+  #siteReadout {font-size:12px}
+  #siteTools .btn {padding:5px 7px}
+  body.planning #siteTools,body.planning #siteGuide {gap:2px}
+}
+@media(max-width:405px) {#siteTag {top:54px}}
+
+#siteConfirm {grid-column:1/-1;color:#fed797;font-size:12px;line-height:1.6;cursor:pointer}
+#sitePanel #siteVerified {width:auto;vertical-align:middle;accent-color:#28bdce}
+@media(min-width:901px){body.planning #sidebar {width:336px;transition:none}}
+
+@media(max-height:845px) {
+  body.planning #sitePanel {gap:8px;padding:9px 10px 0}
+  #sitePanel .card {gap:6px;padding:8px 10px}
+  #sitePanel .field {gap:3px}
+  #sitePanel .hint {line-height:1.4}
+  #sitePanel button {min-height:28px}
+  #siteActions {padding:8px 0}
+}

@@ -1,0 +1,39 @@
+# Python environments & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Runtime caches, uploads & local drafts
+tile_cache/
+uploads/
+data/site_draft.json
+data/geofence_saved*.json
+
+# Bulky animation GIFs & binary firmware images (keep mission CSV/YAML tracks!)
+data/**/animations/
+*.apj
+*.mp4
+*.mov
+*.zip
+
+# Field trial recordings (keep only baseline FC param backups)
+records/*
+!records/.gitkeep
+!records/boat4_backup_20261221.params
+!records/boat4_restore_guided_20261221.params
+
+# Credentials & local secrets (never commit!)
+deploy.json
+*.pem
+*.key
+.env

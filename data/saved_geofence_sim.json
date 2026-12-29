@@ -1,0 +1,34 @@
+{
+  "enabled": true,
+  "margin_m": 0.8,
+  "source": "preset:10x25m",
+  "raw_polygon": [
+    [
+      -28.693,
+      -2.232
+    ],
+    [
+      -8.315,
+      -16.714
+    ],
+    [
+      -2.522,
+      -8.562
+    ],
+    [
+      -22.9,
+      5.92
+    ]
+  ],
+  "origin": {
+    "lat": 22.37059,
+    "lon": 113.53159
+  },
+  "alignment": {
+    "rotation_deg": 144.6,
+    "offset_e_m": -5.4185556254934415,
+    "offset_n_m": -12.637987986681965,
+    "length_scale": 0.94,
+    "radius_scale": 0.94
+  }
+}

@@ -1,0 +1,9 @@
+# Core Web GCS & controller dependencies (Python 3.9+)
+Flask>=3.0,<4.0
+PyYAML>=6.0
+numpy>=1.21
+
+# Fleet SSH deployment & serial/MAVLink diagnostics (Windows & macOS)
+paramiko>=3.0
+pyserial>=3.5
+pymavlink>=2.4

@@ -1,0 +1,125 @@
+# ==============================================================================
+# 三船编队 (3+1 USV) 轨迹跟踪、电子围栏、动态避障与上位机地面站配置
+# ==============================================================================
+
+origin:
+  # 室外湖面默认 ENU 坐标原点（珠海，上位机可一键设为任意实船当前 GPS 位置）
+  lat: 22.3705900
+  lon: 113.5315900
+
+network:
+  # 本机 Mac 上位机与实船机载 agent 通信的 UDP 监听地址与端口
+  gcs_bind_host: "0.0.0.0"
+  gcs_udp_port: 15000
+  cmd_hz: 10.0
+  link_timeout_s: 5.0
+
+fleet:
+  usv0:
+    name: "1号船 (领航/编队0)"
+    boat_label: "Boat-1"
+    role: "formation"
+    mode: "real"
+    host: "192.168.30.221"
+    ssh_user: "cwkj"
+    agent_port: 15100
+    hull_radius_m: 0.38
+    color: "#38bdf8"
+  usv1:
+    name: "3号船 (编队1)"
+    boat_label: "Boat-3"
+    role: "formation"
+    mode: "real"
+    host: "192.168.30.183"
+    ssh_user: "wheeltec"
+    agent_port: 15101
+    hull_radius_m: 0.38
+    color: "#22c55e"
+  usv2:
+    name: "4号船 (编队2)"
+    boat_label: "Boat-4"
+    role: "formation"
+    mode: "real"
+    host: "192.168.30.129"
+    ssh_user: "cwkj"
+    agent_port: 15102
+    hull_radius_m: 0.38
+    color: "#f59e0b"
+  usv3:
+    name: "2号船 (动态入侵船/实船)"
+    boat_label: "Boat-2"
+    role: "intruder"
+    # 四条实船均已就绪；如需无4号船时改回 virtual 即可（上位机也可在线热切换）
+    mode: "real"
+    host: "192.168.30.211"
+    ssh_user: "wheeltec"
+    agent_port: 15103
+    hull_radius_m: 0.38
+    color: "#ef4444"
+
+rc:
+  # 与已验证的实船 ArduRover 遥控器配置完全一致:
+  # CH5: 最下档(~1051)=ACRO, 中间档(~1501)=LOITER(GPS定点停船)/STEERING, 最上档(~1951)=GUIDED
+  # CH6: 最上档(<=1250)=ARM, 中间档/最下档(>1250)=DISARM
+  mode_channel: 5
+  arm_channel: 6
+  auto_modes: ["GUIDED"]
+  manual_modes: ["MANUAL", "ACRO", "STEERING", "LOITER"]
+  arm_pwm_threshold: 1250
+  arm_pwm_inverted: true
+  # 遥控接管后，恢复 GUIDED 仍须在上位机手动继续。
+
+controller:
+  control_hz: 10.0
+  # 集结阶段到达 t=0 队形初始点的容差半径 (m)
+  staging_tolerance_m: 0.6
+  # 前馈+位置反馈跟踪参数 (适配 5m x 25m、70x30cm 实船平稳编队，柔顺防猛冲防打转)
+  kp_pos: 0.80
+  lookahead_s: 0.55
+  max_speed_mps: 1.15
+  staging_speed_mps: 0.55
+  # 避碰与避障参数 (适配 70x30cm R_hull=0.38m 及 R=1.25m 编队尺度)
+  perception_mask_radius_m: 15.0
+  inter_usv_safe_dist_m: 1.05
+  inter_usv_repulse_dist_m: 1.45
+  intruder_safe_margin_m: 0.48
+  intruder_repulse_dist_m: 2.6
+  buoy_repulse_margin_m: 1.8
+  avoid_gain_usv: 1.45
+  avoid_gain_intruder: 1.65
+  avoid_gain_buoy: 2.0
+  colregs_starboard_bias: 0.40
+  # 电子围栏硬安全保护 (对齐 geofence_5x25m.yaml 的 inner_safety_buffer_m: 0.5)
+  geofence_default_margin_m: 0.5
+  geofence_enforce_hold: true
+  # 容错策略: "fleet_hold"(单船故障全队急停) | "single_hold_degrade"(故障船HOLD，其余船降级安全避让继续)
+  fault_policy: "fleet_hold"
+  # 实船为 3S 电池 (空载 ~11.6~12.6V，加速负载压降可达 ~9.5V)，默认低电告警阈值设为 9.8V（带3秒负载压降去抖）
+  low_battery_v: 9.8
+
+sim:
+  sim_hz: 20.0
+  max_speed_mps: 2.4
+  max_yaw_rate_deg: 68.0
+  speed_tau_s: 0.45
+  yaw_tau_s: 0.30
+  noise_pos_m: 0.02
+
+data:
+  default_waypoints_csv: "data/field_trial_5x25m/csv/S1_head_on/combined_3plus1_avoided_50hz.csv"
+  default_geofence_yaml: "data/field_trial_5x25m/yaml/geofence_5x25m.yaml"
+  default_obstacles_yaml: ""
+  records_dir: "records"
+  uploads_dir: "uploads"
+  tile_cache_dir: "tile_cache"
+
+gcs:
+  host: "127.0.0.1"
+  port: 8090
+  max_live_points: 800
+  # 仅用于地图预览，按用户截图及本地瓦片估算，未经现场测量。
+  site_reference:
+    name: "步道旁水道"
+    lat: 22.370530
+    lon: 113.531455
+    angle_deg: -30
