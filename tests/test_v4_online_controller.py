@@ -174,12 +174,61 @@ class V4ClosedLoop6DOFTests(unittest.TestCase):
             ctrl = FormationController(cfg, fleet, mission, geofence, recorder=rec)
             app = create_app(ROOT, cfg, fleet, mission, geofence, ctrl, rec)
             client = app.test_client()
-            resp = client.post("/api/controller/params", json={"controller_mode": "v4_online"})
-            self.assertEqual(resp.status_code, 200)
-            self.assertEqual(ctrl.controller_mode, "v4_online")
+            for mode in ("v4_a1_drift", "v4_online", "classic"):
+                resp = client.post("/api/controller/params", json={"controller_mode": mode})
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(ctrl.controller_mode, mode)
             st = client.get("/api/state").get_json()["data"]
-            self.assertEqual(st["params"]["controller_mode"], "v4_online")
             self.assertIn("v4_online", st["metrics"])
+            self.assertIn("crlb_frob", st["metrics"]["v4_online"])
+
+    def test_real_fleet_link_preserves_earth_frame_lateral_drift(self):
+        from core.fleet_link import RealFleetLink
+        cfg = load_config(os.path.join(ROOT, "config.yaml"))
+        rlink = RealFleetLink(copy.deepcopy(cfg))
+        st = rlink.get_state("usv0")
+        assert st is not None
+        # Boat bow faces North (compass heading 0 deg -> ENU yaw = +pi/2), while true GPS velocity drifts East (+0.35 m/s)!
+        rlink._apply_rx_telemetry("usv0", st, {
+            "fc_connected": True,
+            "mode": "GUIDED",
+            "armed": True,
+            "lat": float(cfg["origin"]["lat"]) + 1e-5,
+            "lon": float(cfg["origin"]["lon"]) + 1e-5,
+            "heading_deg": 0.0,
+            "speed_mps": 0.80,
+            "vx_enu_mps": 0.35,
+            "vy_enu_mps": 0.72,
+            "vel_valid": True,
+            "gps_stamp_s": 1735500000.5,
+            "gps_seq": 42,
+            "imu_r_radps": 0.12,
+        })
+        self.assertTrue(st.vel_enu_valid)
+        self.assertAlmostEqual(st.vx_mps, 0.35, places=4)
+        self.assertAlmostEqual(st.vy_mps, 0.72, places=4)
+        self.assertEqual(st.gps_seq, 42)
+        self.assertAlmostEqual(st.imu_r_radps, 0.12, places=4)
+
+    def test_single_hull_calibration_utility(self):
+        from pathlib import Path
+        from tools.calibrate_single_hull import calibrate_hull_from_csv
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "cal.csv"
+            with p.open("w", newline="", encoding="utf-8") as f:
+                w = csv.writer(f)
+                w.writerow(["sim_time_s", "state", "usv0_e", "usv0_n", "usv0_ref_e", "usv0_ref_n"])
+                e, n, re, rn, v = 0.0, 0.0, 0.0, 0.0, 0.0
+                for k in range(60):
+                    t = k * 0.1
+                    v_ref = 0.50 if k >= 10 else 0.0
+                    re += v_ref * 0.1
+                    v += (1.0 - math.exp(-0.1 / 0.45)) * (v_ref - v)
+                    e += v * 0.1
+                    w.writerow([round(t, 2), "RUNNING", round(e, 4), round(n, 4), round(re, 4), round(rn, 4)])
+            res = calibrate_hull_from_csv(p, "usv0")
+            self.assertTrue(res["go_gate_pass"])
+            self.assertLessEqual(res["rmse_val_mps"], 0.05)
 
 
 if __name__ == "__main__":

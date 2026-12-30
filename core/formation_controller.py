@@ -38,10 +38,12 @@ class FormationController:
         c = cfg.get("controller", {})
         self.control_hz = float(c.get("control_hz", 10.0))
         self.controller_mode: str = str(c.get("controller_mode", "classic"))
-        if self.controller_mode not in ("classic", "v4_online"):
+        if self.controller_mode not in ("classic", "v4_a1_drift", "v4_online"):
             self.controller_mode = "classic"
         speed_tau = float(cfg.get("sim", {}).get("speed_tau_s", 0.45))
         self.v4_engine = V4OnlineFormationController(speed_tau_s=speed_tau, control_hz=self.control_hz)
+        self.v4_engine.estimator.enable_shear = (self.controller_mode != "v4_a1_drift")
+        self._last_dispatched_vel: Dict[str, Tuple[float, float]] = {}
         self.staging_tol_m = float(c.get("staging_tolerance_m", 1.8))
         self.kp_pos = float(c.get("kp_pos", 0.95))
         self.lookahead_s = float(c.get("lookahead_s", 1.0))
@@ -218,11 +220,12 @@ class FormationController:
                 setattr(self, k, value)
             if "fault_policy" in updates and str(updates["fault_policy"]) in ("fleet_hold", "single_hold_degrade"):
                 self.fault_policy = str(updates["fault_policy"])
-            if "controller_mode" in updates and str(updates["controller_mode"]) in ("classic", "v4_online"):
+            if "controller_mode" in updates and str(updates["controller_mode"]) in ("classic", "v4_a1_drift", "v4_online"):
                 new_mode = str(updates["controller_mode"])
                 if new_mode != self.controller_mode:
                     self.controller_mode = new_mode
                     self.v4_engine.reset()
+                    self.v4_engine.estimator.enable_shear = (new_mode != "v4_a1_drift")
             self._log_event(
                 "info",
                 f"控制/容错参数已在线更新 (ctrl={self.controller_mode}, policy={self.fault_policy}, kp={self.kp_pos:.2f})",
@@ -1008,7 +1011,8 @@ class FormationController:
                         if look_dt > 0.05
                         else refs
                     )
-                    if self.controller_mode == "v4_online" and self.mission.mission_mode == "formation":
+                    if self.controller_mode in ("v4_a1_drift", "v4_online") and self.mission.mission_mode == "formation":
+                        self.v4_engine.estimator.enable_shear = (self.controller_mode == "v4_online")
                         nom_edge_now = max(
                             1.2,
                             self.mission.nominal_edge_length_m
@@ -1081,6 +1085,10 @@ class FormationController:
                                 avoid_intruder=(self.mission.mission_mode == "formation"),
                                 ahead_ref=ahead_refs.get(bid),
                             )
+                        # Shadow-mode Pillar-1 observability logging during classic baseline runs (zero control effect!)
+                        if self.mission.mission_mode == "formation":
+                            self.v4_engine.estimator.enable_shear = True
+                            self.v4_engine.shadow_update(step_dt, healthy_boats, states, self._last_dispatched_vel)
                     # 入侵船 usv3 升级为闭环前馈 + 位置反馈 + 曲线前瞻跟踪，精准卡点时空交汇
                     intr_ref = self.mission.sample_intruder(self.sim_time_s)
                     if intr_ref and "usv3" in states and "usv3" not in self.degraded_boats:
@@ -1205,6 +1213,7 @@ class FormationController:
         target_e, target_n = self.geofence.constrain_target(target_e, target_n)
         yaw_cmd = math.atan2(target_n - st.north_m, target_e - st.east_m) if spd > 0.08 else ref["yaw"]
         self._last_targets[bid] = (round(target_e, 2), round(target_n, 2))
+        self._last_dispatched_vel[bid] = (spd * math.cos(yaw_cmd), spd * math.sin(yaw_cmd))
         self.fleet.send_goto(bid, target_e, target_n, spd, yaw_cmd)
 
     def _drive_boat(
@@ -1376,6 +1385,7 @@ class FormationController:
         target_e, target_n = self.geofence.constrain_target(target_e, target_n)
         yaw_cmd = math.atan2(target_n - st.north_m, target_e - st.east_m) if spd > 0.08 else ref["yaw"]
         self._last_targets[bid] = (round(target_e, 2), round(target_n, 2))
+        self._last_dispatched_vel[bid] = (spd * math.cos(yaw_cmd), spd * math.sin(yaw_cmd))
         self.fleet.send_goto(bid, target_e, target_n, spd, yaw_cmd)
 
     def _update_metrics(

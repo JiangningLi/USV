@@ -917,10 +917,11 @@
       <details class="acc">
         <summary>控制/避障参数热调 &amp; 容错策略</summary>
         <div class="acc-body">
-          <label class="field">在线编队控制器算法（支持下湖 A/B 对比）
+          <label class="field">在线编队控制器算法（支持下湖 A/B 与 A1/A2 对照）
             <select id="pCtrlMode" onchange="applyCtrlParams()">
-              <option value="classic">classic (传统前馈 + APF 排斥)</option>
-              <option value="v4_online">v4_online (三支柱 GPS 阵列剪切 + B样条 MPC + KKT)</option>
+              <option value="classic">classic (传统前馈 + APF 排斥 · 影子记录 σ_min)</option>
+              <option value="v4_a1_drift">v4_a1_drift (v4 恒定漂移 A1 + B样条 MPC + KKT)</option>
+              <option value="v4_online">v4_online (v4 空间阵列剪切 A2 + B样条 MPC + KKT)</option>
             </select>
           </label>
           <div id="v4TelemetryLine" class="hint" style="color:var(--blue);">v4 遥测: 待机</div>
@@ -2070,10 +2071,10 @@ function renderUI(st) {
     if (el('v4TelemetryLine')) {
       const v4 = (st.metrics && st.metrics.v4_online) || {};
       const cm = (st.metrics && st.metrics.controller_mode) || pm.controller_mode || 'classic';
-      if (cm === 'v4_online') {
-        el('v4TelemetryLine').textContent = `v4 在线闭环 · σ_min=${(v4.sigma_min||0).toFixed(2)} · 求解=${(v4.solve_ms||0).toFixed(1)}ms · 曲率违约=${v4.curv_violations||0}`;
+      if (cm === 'v4_online' || cm === 'v4_a1_drift') {
+        el('v4TelemetryLine').textContent = `${cm} · σ_min=${(v4.sigma_min||0).toFixed(2)} · CRLB缩减=${(v4.crlb_shrinkage||0).toFixed(2)} · 求解=${(v4.solve_ms||0).toFixed(1)}ms · 违约=${v4.curv_violations||0}`;
       } else {
-        el('v4TelemetryLine').textContent = '当前为 classic 传统模式（切换 v4_online 可启用三支柱在线闭环）';
+        el('v4TelemetryLine').textContent = `classic 模式 (影子阵列 σ_min=${(v4.sigma_min||0).toFixed(2)})`;
       }
     }
     if (pm.fault_policy) el('pFaultPolicy').value = pm.fault_policy;

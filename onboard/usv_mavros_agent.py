@@ -24,7 +24,7 @@ try:
     from geometry_msgs.msg import TwistStamped
     from mavros_msgs.msg import GlobalPositionTarget, PositionTarget, RCIn, RCOut, State
     from mavros_msgs.srv import CommandBool, CommandLong, SetMode
-    from sensor_msgs.msg import BatteryState, NavSatFix
+    from sensor_msgs.msg import BatteryState, Imu, NavSatFix
     from std_msgs.msg import Float64, UInt32
 except ImportError as exc:
     raise SystemExit(
@@ -64,6 +64,13 @@ class USVMavrosAgent:
         self.hdop = 99.9
         self.heading_deg = 0.0
         self.speed_mps = 0.0
+        self.vx_enu_mps = 0.0
+        self.vy_enu_mps = 0.0
+        self.vel_enu_ts = 0.0
+        self.gps_stamp_s = 0.0
+        self.gps_seq = 0
+        self.imu_r_radps = 0.0
+        self.imu_ts = 0.0
         self.battery_v = 0.0
         self.rc_ch1 = 1500
         self.rc_ch3 = 1500
@@ -102,6 +109,8 @@ class USVMavrosAgent:
             rospy.Subscriber("/mavros/gpsstatus/gps1/raw", GPSRAW, self._cb_gpsraw, queue_size=5)
         rospy.Subscriber("/mavros/global_position/compass_hdg", Float64, self._cb_hdg, queue_size=5)
         rospy.Subscriber("/mavros/local_position/velocity_body", TwistStamped, self._cb_vel, queue_size=5)
+        rospy.Subscriber("/mavros/global_position/raw/gps_vel", TwistStamped, self._cb_gps_vel, queue_size=5)
+        rospy.Subscriber("/mavros/imu/data", Imu, self._cb_imu, queue_size=5)
         rospy.Subscriber("/mavros/rc/in", RCIn, self._cb_rc, queue_size=5)
         rospy.Subscriber("/mavros/rc/out", RCOut, self._cb_rc_out, queue_size=5)
         rospy.Subscriber("/mavros/battery", BatteryState, self._cb_bat, queue_size=5)
@@ -150,6 +159,9 @@ class USVMavrosAgent:
                 return
             self.lat, self.lon = lat, lon
             self.gps_ts = time.monotonic()
+            stamp = msg.header.stamp.to_sec() if hasattr(msg, "header") and msg.header.stamp else 0.0
+            self.gps_stamp_s = float(stamp) if stamp > 0.0 else time.time()
+            self.gps_seq += 1
             # NavSatFix 有效只代表有位置，3D 定位等级由 GPSRAW 单独提供。
 
     def _cb_sats(self, msg):
@@ -176,6 +188,25 @@ class USVMavrosAgent:
             vy = float(msg.twist.linear.y)
             if math.isfinite(vx) and math.isfinite(vy):
                 self.speed_mps = math.hypot(vx, vy)
+
+    def _cb_gps_vel(self, msg):
+        """True earth-frame ENU ground velocity from GPS (preserves lateral crabbing/drift!)."""
+        with self._lock:
+            vx = float(msg.twist.linear.x)
+            vy = float(msg.twist.linear.y)
+            if math.isfinite(vx) and math.isfinite(vy):
+                self.vx_enu_mps = vx
+                self.vy_enu_mps = vy
+                self.vel_enu_ts = time.monotonic()
+                self.speed_mps = math.hypot(vx, vy)
+
+    def _cb_imu(self, msg):
+        """Flight-controller IMU yaw rate r (rad/s) for Munk sway/drift diagnostics."""
+        with self._lock:
+            rz = float(msg.angular_velocity.z)
+            if math.isfinite(rz):
+                self.imu_r_radps = rz
+                self.imu_ts = time.monotonic()
 
     def _cb_rc(self, msg):
         ch = list(msg.channels)
@@ -451,6 +482,13 @@ class USVMavrosAgent:
                     "hdop": self.hdop,
                     "heading_deg": self.heading_deg,
                     "speed_mps": self.speed_mps,
+                    "vx_enu_mps": round(self.vx_enu_mps, 4),
+                    "vy_enu_mps": round(self.vy_enu_mps, 4),
+                    "vel_valid": bool(self.vel_enu_ts > 0 and tick - self.vel_enu_ts <= 1.5),
+                    "gps_stamp_s": round(self.gps_stamp_s, 4),
+                    "gps_seq": int(self.gps_seq),
+                    "imu_r_radps": round(self.imu_r_radps, 4) if (self.imu_ts > 0 and tick - self.imu_ts <= 1.0) else 0.0,
+                    "sent_speed_mps": round(self._last_sent_speed, 3) if self._last_sent_speed >= 0 else -1.0,
                     "battery_v": self.battery_v if tick - self.battery_ts <= 5.0 else 0.0,
                     "ts": now,
                 }

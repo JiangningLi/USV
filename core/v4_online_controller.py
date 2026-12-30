@@ -68,10 +68,17 @@ class _BoatEstState:
     chat_e: float = 0.0
     chat_n: float = 0.0
     age_s: float = 0.0
+    last_gps_seq: int = -1
+    last_gps_stamp_s: float = 0.0
+    innov_rms: float = 0.03
+    hist: Deque[Tuple[float, float, float, float, float]] = field(default_factory=lambda: deque(maxlen=24))
 
 
 class V4SpatialArrayDriftEstimator:
-    """Pure-GPS causal drift & multi-vessel 2D spatial-array trace-free shear estimator."""
+    """Pure-GPS causal drift & multi-vessel 2D spatial-array trace-free shear estimator.
+    Implements Theorem 1 (exact centered CRLB noise-floor shrinkage) and Theorem 2
+    (timestamp-synchronized common-epoch peer differencing eliminating O(tau) UDP delay bias).
+    """
 
     def __init__(
         self,
@@ -80,20 +87,27 @@ class V4SpatialArrayDriftEstimator:
         g_max_s: float = 0.14,
         ridge_lambda: float = 3.5,
         window_frames: int = 10,
+        enable_shear: bool = True,
+        crlb_gamma: float = 1.5,
     ) -> None:
         self.speed_tau_s = max(0.15, float(speed_tau_s))
         self.c_max_mps = float(c_max_mps)
         self.g_max_s = float(g_max_s)
         self.ridge_lambda = float(ridge_lambda)
         self.window_frames = max(3, int(window_frames))
+        self.enable_shear = bool(enable_shear)
+        self.crlb_gamma = float(crlb_gamma)
         self.boats: Dict[str, _BoatEstState] = {}
         self.intr_vel: Tuple[float, float] = (0.0, 0.0)
         self.intr_pos: Optional[Tuple[float, float]] = None
-        self._array_hist: Deque[Tuple[np.ndarray, np.ndarray]] = deque(maxlen=self.window_frames)
+        self._array_hist: Deque[Tuple[np.ndarray, np.ndarray, np.ndarray]] = deque(maxlen=self.window_frames)
         self.g1: float = 0.0
         self.g2: float = 0.0
         self.g3: float = 0.0
         self.sigma_min: float = 0.0
+        self.crlb_frob: float = 0.0
+        self.crlb_shrinkage: float = 1.0
+        self._epoch_clock_s: float = 0.0
 
     def reset(self) -> None:
         self.boats.clear()
@@ -102,6 +116,9 @@ class V4SpatialArrayDriftEstimator:
         self._array_hist.clear()
         self.g1 = self.g2 = self.g3 = 0.0
         self.sigma_min = 0.0
+        self.crlb_frob = 0.0
+        self.crlb_shrinkage = 1.0
+        self._epoch_clock_s = 0.0
 
     def update(
         self,
@@ -111,9 +128,10 @@ class V4SpatialArrayDriftEstimator:
         last_cmd_vel: Dict[str, Tuple[float, float]],
     ) -> None:
         dt = clamp(float(dt), 0.02, 0.35)
+        self._epoch_clock_s += dt
         alpha_v = clamp(dt / 0.25, 0.18, 0.55)
         alpha_lag = 1.0 - math.exp(-dt / self.speed_tau_s)
-        k_c = clamp(0.85 * dt, 0.04, 0.16)
+        k_c_base = clamp(0.85 * dt, 0.04, 0.16)
 
         # Smooth intruder GPS velocity causally (anti-jitter on real GPS)
         ist = states.get("usv3")
@@ -124,16 +142,15 @@ class V4SpatialArrayDriftEstimator:
             else:
                 dvx = (ist.east_m - self.intr_pos[0]) / dt
                 dvy = (ist.north_m - self.intr_pos[1]) / dt
-                # Fuse reported velocity and finite-differenced GPS velocity gently
-                raw_vx = 0.65 * ist.vx_mps + 0.35 * clamp(dvx, -2.5, 2.5)
-                raw_vy = 0.65 * ist.vy_mps + 0.35 * clamp(dvy, -2.5, 2.5)
+                raw_vx = 0.70 * ist.vx_mps + 0.30 * clamp(dvx, -2.5, 2.5)
+                raw_vy = 0.70 * ist.vy_mps + 0.30 * clamp(dvy, -2.5, 2.5)
                 self.intr_vel = (
                     (1.0 - alpha_v) * self.intr_vel[0] + alpha_v * raw_vx,
                     (1.0 - alpha_v) * self.intr_vel[1] + alpha_v * raw_vy,
                 )
                 self.intr_pos = (ist.east_m, ist.north_m)
 
-        active_pos_drift: List[Tuple[float, float, float, float]] = []
+        active_bids: List[str] = []
         for bid in boat_ids:
             st = states.get(bid)
             if not st or not st.connected:
@@ -142,6 +159,10 @@ class V4SpatialArrayDriftEstimator:
             if bs is None:
                 bs = _BoatEstState()
                 self.boats[bid] = bs
+            t_fix = float(getattr(st, "gps_stamp_s", 0.0))
+            if t_fix <= 0.0:
+                t_fix = self._epoch_clock_s
+            seq_fix = int(getattr(st, "gps_seq", 0))
             if not bs.initialized:
                 bs.initialized = True
                 bs.pos_e = st.east_m
@@ -153,87 +174,124 @@ class V4SpatialArrayDriftEstimator:
                 bs.chat_e = 0.0
                 bs.chat_n = 0.0
                 bs.age_s = 0.0
+                bs.last_gps_seq = seq_fix
+                bs.last_gps_stamp_s = t_fix
+                bs.hist.append((t_fix, bs.pos_e, bs.pos_n, 0.0, 0.0))
                 continue
 
+            # Update finite differences strictly on fresh fixes (prevents duplicate-fix velocity drop to 0!)
+            is_fresh = (seq_fix == 0) or (seq_fix != bs.last_gps_seq) or (abs(t_fix - bs.last_gps_stamp_s) > 1e-3)
+            dt_fix = clamp(t_fix - bs.last_gps_stamp_s, 0.04, 1.0) if (is_fresh and t_fix > bs.last_gps_stamp_s) else dt
             dp_e = st.east_m - bs.pos_e
             dp_n = st.north_m - bs.pos_n
-            bs.pos_e = st.east_m
-            bs.pos_n = st.north_m
+            if is_fresh:
+                bs.pos_e = st.east_m
+                bs.pos_n = st.north_m
+                bs.last_gps_seq = seq_fix
+                bs.last_gps_stamp_s = t_fix
+                fd_e = clamp(dp_e / dt_fix, -2.5, 2.5)
+                fd_n = clamp(dp_n / dt_fix, -2.5, 2.5)
+                if getattr(st, "vel_enu_valid", False):
+                    meas_ve, meas_vn = 0.78 * st.vx_mps + 0.22 * fd_e, 0.78 * st.vy_mps + 0.22 * fd_n
+                else:
+                    meas_ve, meas_vn = 0.65 * st.vx_mps + 0.35 * fd_e, 0.65 * st.vy_mps + 0.35 * fd_n
+                bs.vel_e = (1.0 - alpha_v) * bs.vel_e + alpha_v * meas_ve
+                bs.vel_n = (1.0 - alpha_v) * bs.vel_n + alpha_v * meas_vn
 
-            # Causal smoothed ground velocity (robust against real RTK/GPS jitter)
-            fd_e = clamp(dp_e / dt, -2.5, 2.5)
-            fd_n = clamp(dp_n / dt, -2.5, 2.5)
-            meas_ve = 0.65 * st.vx_mps + 0.35 * fd_e
-            meas_vn = 0.65 * st.vy_mps + 0.35 * fd_n
-            bs.vel_e = (1.0 - alpha_v) * bs.vel_e + alpha_v * meas_ve
-            bs.vel_n = (1.0 - alpha_v) * bs.vel_n + alpha_v * meas_vn
-
-            # First-order commanded water-relative velocity lag propagation
             cmd_e, cmd_n = last_cmd_vel.get(bid, (bs.vcmd_lag_e, bs.vcmd_lag_n))
             bs.vcmd_lag_e += alpha_lag * (cmd_e - bs.vcmd_lag_e)
             bs.vcmd_lag_n += alpha_lag * (cmd_n - bs.vcmd_lag_n)
 
             # Shear-advected predictor-corrector for effective drift c_hat
-            c_pred_e = bs.chat_e + self.g1 * dp_e + self.g2 * dp_n
-            c_pred_n = bs.chat_n + self.g3 * dp_e - self.g1 * dp_n
+            if self.enable_shear:
+                c_pred_e = bs.chat_e + self.g1 * dp_e + self.g2 * dp_n
+                c_pred_n = bs.chat_n + self.g3 * dp_e - self.g1 * dp_n
+            else:
+                c_pred_e, c_pred_n = bs.chat_e, bs.chat_n
             c_pred_e, c_pred_n = _sat_norm2(c_pred_e, c_pred_n, self.c_max_mps)
 
-            # Innovation = measured ground vel - expected lagged water-relative vel - predicted drift
             innov_e = clamp(bs.vel_e - bs.vcmd_lag_e - c_pred_e, -0.60, 0.60)
             innov_n = clamp(bs.vel_n - bs.vcmd_lag_n - c_pred_n, -0.60, 0.60)
+            bs.innov_rms = 0.85 * bs.innov_rms + 0.15 * math.hypot(innov_e, innov_n)
+            # Adaptive noise damping when GPS residual rises
+            k_c = k_c_base / (1.0 + max(0.0, (bs.innov_rms - 0.08) / 0.12) ** 2)
             bs.chat_e, bs.chat_n = _sat_norm2(c_pred_e + k_c * innov_e, c_pred_n + k_c * innov_n, self.c_max_mps)
             bs.age_s += dt
-            active_pos_drift.append((bs.pos_e, bs.pos_n, bs.chat_e, bs.chat_n))
+            bs.hist.append((bs.last_gps_stamp_s, bs.pos_e, bs.pos_n, bs.chat_e, bs.chat_n))
+            active_bids.append(bid)
 
-        # Multi-vessel 2D GPS spatial-array divergence-free shear normal equations
-        if len(active_pos_drift) >= 2:
+        # Theorem 2 (Common-Epoch Buffering) + Theorem 1 (Centered CRLB Noise-Floor Shrinkage)
+        if len(active_bids) >= 2:
             ata = np.zeros((3, 3), dtype=np.float64)
             atb = np.zeros(3, dtype=np.float64)
-            for i in range(len(active_pos_drift)):
-                xi, yi, cei, cni = active_pos_drift[i]
-                for j in range(i + 1, len(active_pos_drift)):
-                    xj, yj, cej, cnj = active_pos_drift[j]
-                    dx = xj - xi
-                    dy = yj - yi
-                    dist = math.hypot(dx, dy)
-                    if dist < 0.65:
-                        continue
-                    # Downweight very short baselines to suppress GPS noise amplification
-                    w = clamp((dist / 2.0) ** 2, 0.15, 2.5)
-                    dce = cej - cei
-                    dcn = cnj - cni
-                    # A_ij = [[dx, dy, 0], [-dy, 0, dx]]
-                    a00, a01, a02 = dx, dy, 0.0
-                    a10, a11, a12 = -dy, 0.0, dx
-                    ata[0, 0] += w * (a00 * a00 + a10 * a10)
-                    ata[0, 1] += w * (a00 * a01 + a10 * a11)
-                    ata[0, 2] += w * (a00 * a02 + a10 * a12)
-                    ata[1, 1] += w * (a01 * a01 + a11 * a11)
-                    ata[1, 2] += w * (a01 * a02 + a11 * a12)
-                    ata[2, 2] += w * (a02 * a02 + a12 * a12)
-                    atb[0] += w * (a00 * dce + a10 * dcn)
-                    atb[1] += w * (a01 * dce + a11 * dcn)
-                    atb[2] += w * (a02 * dce + a12 * dcn)
-            ata[1, 0] = ata[0, 1]
-            ata[2, 0] = ata[0, 2]
-            ata[2, 1] = ata[1, 2]
-            self._array_hist.append((ata, atb))
+            ata_cent = np.zeros((3, 3), dtype=np.float64)
 
-            # Causal exponential decay over sliding window
-            h_sum = np.zeros((3, 3), dtype=np.float64)
-            b_sum = np.zeros(3, dtype=np.float64)
-            n_f = len(self._array_hist)
-            for idx, (hk, bk) in enumerate(self._array_hist):
-                decay = 0.85 ** (n_f - 1 - idx)
-                h_sum += decay * hk
-                b_sum += decay * bk
-            eigvals = np.linalg.eigvalsh(h_sum)
-            self.sigma_min = float(math.sqrt(max(0.0, float(eigvals[0]))))
-            reg = h_sum + self.ridge_lambda * np.eye(3, dtype=np.float64)
-            theta = np.linalg.solve(reg, b_sum)
-            self.g1, self.g2, self.g3 = _sat_frob_div0(
-                float(theta[0]), float(theta[1]), float(theta[2]), self.g_max_s
-            )
+            # Common causal epoch = oldest latest-timestamp across active boats (eliminates O(tau) skew!)
+            t_common = min(self.boats[b].last_gps_stamp_s for b in active_bids)
+            aligned: List[Tuple[float, float, float, float]] = []
+            for b in active_bids:
+                bh = self.boats[b].hist
+                best_sample = min(bh, key=lambda rec: abs(rec[0] - t_common))
+                if abs(best_sample[0] - t_common) <= 0.35:
+                    aligned.append((best_sample[1], best_sample[2], best_sample[3], best_sample[4]))
+
+            if len(aligned) >= 2:
+                mx = sum(a[0] for a in aligned) / len(aligned)
+                my = sum(a[1] for a in aligned) / len(aligned)
+                for xi, yi, _, _ in aligned:
+                    rx_c, ry_c = xi - mx, yi - my
+                    ac0 = np.array([rx_c, ry_c, 0.0], dtype=np.float64)
+                    ac1 = np.array([-ry_c, 0.0, rx_c], dtype=np.float64)
+                    ata_cent += np.outer(ac0, ac0) + np.outer(ac1, ac1)
+
+                for i in range(len(aligned)):
+                    xi, yi, cei, cni = aligned[i]
+                    for j in range(i + 1, len(aligned)):
+                        xj, yj, cej, cnj = aligned[j]
+                        dx, dy = xj - xi, yj - yi
+                        dist = math.hypot(dx, dy)
+                        if dist < 0.65:
+                            continue
+                        w = clamp((dist / 2.0) ** 2, 0.15, 2.5)
+                        dce, dcn = cej - cei, cnj - cni
+                        a0 = np.array([dx, dy, 0.0], dtype=np.float64)
+                        a1 = np.array([-dy, 0.0, dx], dtype=np.float64)
+                        ata += w * (np.outer(a0, a0) + np.outer(a1, a1))
+                        atb += w * (a0 * dce + a1 * dcn)
+                self._array_hist.append((ata, atb, ata_cent))
+
+            if self._array_hist:
+                h_sum = np.zeros((3, 3), dtype=np.float64)
+                b_sum = np.zeros(3, dtype=np.float64)
+                hc_sum = np.zeros((3, 3), dtype=np.float64)
+                n_f = len(self._array_hist)
+                for idx, (hk, bk, hck) in enumerate(self._array_hist):
+                    decay = 0.85 ** (n_f - 1 - idx)
+                    h_sum += decay * hk
+                    b_sum += decay * bk
+                    hc_sum += decay * hck
+                eigvals = np.linalg.eigvalsh(h_sum)
+                self.sigma_min = float(math.sqrt(max(0.0, float(eigvals[0]))))
+
+                if self.enable_shear:
+                    reg = h_sum + self.ridge_lambda * np.eye(3, dtype=np.float64)
+                    theta = np.linalg.solve(reg, b_sum)
+                    g1_r, g2_r, g3_r = float(theta[0]), float(theta[1]), float(theta[2])
+                    # Theorem 1 CRLB noise-floor shrinkage
+                    sigma_c = max(0.02, float(np.mean([self.boats[b].innov_rms for b in active_bids])) * 0.45)
+                    cov_t = (sigma_c ** 2) * np.linalg.inv(hc_sum + 0.05 * np.eye(3, dtype=np.float64))
+                    crlb2 = max(0.0, float(2.0 * cov_t[0, 0] + cov_t[1, 1] + cov_t[2, 2]))
+                    self.crlb_frob = math.sqrt(crlb2)
+                    gf2 = 2.0 * g1_r * g1_r + g2_r * g2_r + g3_r * g3_r
+                    shrink = max(0.0, gf2 - self.crlb_gamma * crlb2) / (gf2 + 1e-9)
+                    self.crlb_shrinkage = float(shrink)
+                    self.g1, self.g2, self.g3 = _sat_frob_div0(
+                        shrink * g1_r, shrink * g2_r, shrink * g3_r, self.g_max_s
+                    )
+                else:
+                    self.g1 = self.g2 = self.g3 = 0.0
+                    self.crlb_frob = 0.0
+                    self.crlb_shrinkage = 0.0
         else:
             self.sigma_min = 0.0
 
@@ -485,20 +543,24 @@ class V4ExactKKTVelocitySafetyFilter:
 
     @staticmethod
     def _viable_box_1d(dm1: float, dm2: float, L: float, d_cap: float) -> Tuple[float, float]:
-        """Exact curvature-reachable & d_cap-viable interval subset of [c-L, c+L] (always non-empty!)."""
+        """Theorem 3: Exact necessary & sufficient integer-step discrete viability box subset of [c-L, c+L]."""
         c = 2.0 * dm1 - dm2
         curv_lo, curv_hi = c - L, c + L
-        # Max forward/backward step that can still brake to |d| <= d_cap within acceleration L
+        if L <= 0.0:
+            return c, c
         rem_pos = max(0.0, d_cap - dm1)
+        m_pos = int(math.floor(0.5 * (math.sqrt(1.0 + 8.0 * rem_pos / L) - 1.0)))
+        v_max_pos = (rem_pos + 0.5 * L * m_pos * (m_pos + 1)) / (m_pos + 1)
+
         rem_neg = max(0.0, d_cap + dm1)
-        v_max_pos = max(0.0, math.sqrt(2.0 * L * rem_pos + 0.25 * L * L) - 0.5 * L)
-        v_max_neg = max(0.0, math.sqrt(2.0 * L * rem_neg + 0.25 * L * L) - 0.5 * L)
+        m_neg = int(math.floor(0.5 * (math.sqrt(1.0 + 8.0 * rem_neg / L) - 1.0)))
+        v_max_neg = (rem_neg + 0.5 * L * m_neg * (m_neg + 1)) / (m_neg + 1)
+
         viab_lo = max(-d_cap, dm1 - v_max_neg)
         viab_hi = min(d_cap, dm1 + v_max_pos)
         lo = max(curv_lo, viab_lo)
         hi = min(curv_hi, viab_hi)
         if lo > hi:
-            # Always prioritize exact curvature feasibility [curv_lo, curv_hi]
             mid = clamp(0.5 * (viab_lo + viab_hi), curv_lo, curv_hi)
             return mid, mid
         return lo, hi
@@ -1090,10 +1152,24 @@ class V4OnlineFormationController:
         self.last_solve_ms = (time.perf_counter() - t0) * 1000.0
         return out
 
+    def shadow_update(
+        self,
+        dt: float,
+        healthy_boats: Sequence[str],
+        states: Dict[str, BoatState],
+        dispatched_vel: Dict[str, Tuple[float, float]],
+    ) -> None:
+        """Run Pillar-1 spatial-array estimator in shadow mode during classic baseline runs."""
+        active_ids = [b for b in healthy_boats if b in states and states[b].connected]
+        if active_ids:
+            self.estimator.update(dt, active_ids, states, dispatched_vel)
+
     def get_telemetry(self) -> Dict[str, Any]:
         return {
             "solve_ms": round(self.last_solve_ms, 2),
             "sigma_min": round(self.estimator.sigma_min, 3),
+            "crlb_frob": round(self.estimator.crlb_frob, 4),
+            "crlb_shrinkage": round(self.estimator.crlb_shrinkage, 3),
             "G_div0": [round(self.estimator.g1, 4), round(self.estimator.g2, 4), round(self.estimator.g3, 4)],
             "curv_violations": int(self.safety_filter.curvature_violations),
             "p3_active_ticks": int(self.safety_filter.active_ticks),

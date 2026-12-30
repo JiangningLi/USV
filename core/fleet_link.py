@@ -86,6 +86,10 @@ class BoatState:
     satellites: int = 16
     hdop: float = 0.9
     battery_v: float = 12.2
+    gps_stamp_s: float = 0.0
+    gps_seq: int = 0
+    vel_enu_valid: bool = False
+    imu_r_radps: float = 0.0
 
     manual_throttle: float = 0.0
     manual_steer: float = 0.0
@@ -1081,17 +1085,22 @@ class RealFleetLink(BaseFleetLink):
         st.rc_takeover = st.mode in self._manual_modes
         lat = float(msg.get("lat", st.lat))
         lon = float(msg.get("lon", st.lon))
+        gps_updated = False
+        prev_e, prev_n = st.east_m, st.north_m
+        prev_g_ts = self._gps_last_ts.get(bid, 0.0)
         if not (0.1 < abs(lat) <= 90 and 0.1 < abs(lon) <= 180) or "lat" not in msg or "lon" not in msg:
             st.gps_age_s = 999.0
         else:
             new_e, new_n = latlon_to_enu(lat, lon, self.origin_lat, self.origin_lon)
-            now_g = time.time()
-            dt_g = now_g - self._gps_last_ts.get(bid, 0.0)
+            now_g = float(msg.get("gps_stamp_s", 0.0))
+            if not (math.isfinite(now_g) and now_g > 1e6):
+                now_g = time.time()
+            dt_g = now_g - prev_g_ts if prev_g_ts > 0.0 else 0.0
             jump = math.hypot(new_e - st.east_m, new_n - st.north_m)
             # 抗 GPS 多径单帧野点毛刺：0.65s 内突变 > 6.5m 时最多连续过滤 3 帧防误触围栏急停
             if (
-                self._gps_last_ts.get(bid, 0.0) > 0.0
-                and dt_g < 0.65
+                prev_g_ts > 0.0
+                and 0.0 <= dt_g < 0.65
                 and jump > 6.5
                 and self._gps_glitch_cnt.get(bid, 0) < 3
             ):
@@ -1102,14 +1111,40 @@ class RealFleetLink(BaseFleetLink):
                 st.lat = lat
                 st.lon = lon
                 st.east_m, st.north_m = new_e, new_n
+                st.gps_stamp_s = now_g
+                if "gps_seq" in msg:
+                    st.gps_seq = int(msg["gps_seq"])
+                else:
+                    st.gps_seq += 1
+                gps_updated = True
         if "heading_deg" not in msg or not math.isfinite(float(msg["heading_deg"])):
             st.heading_age_s = 999.0
         else:
             st.heading_deg = float(msg["heading_deg"]) % 360.0
             st.yaw_rad = compass_deg_to_enu_yaw(st.heading_deg)
         st.speed_mps = float(msg.get("speed_mps", st.speed_mps))
-        st.vx_mps = st.speed_mps * math.cos(st.yaw_rad)
-        st.vy_mps = st.speed_mps * math.sin(st.yaw_rad)
+        if "imu_r_radps" in msg and math.isfinite(float(msg["imu_r_radps"])):
+            st.imu_r_radps = float(msg["imu_r_radps"])
+            st.yaw_rate_dps = math.degrees(st.imu_r_radps)
+        # CRITICAL FIX: Preserve true earth-frame ground velocity (never overwrite lateral crabbing with bow heading!)
+        if msg.get("vel_valid") is True and "vx_enu_mps" in msg and "vy_enu_mps" in msg:
+            vxe, vyn = float(msg["vx_enu_mps"]), float(msg["vy_enu_mps"])
+            if math.isfinite(vxe) and math.isfinite(vyn):
+                st.vx_mps = vxe
+                st.vy_mps = vyn
+                st.speed_mps = math.hypot(vxe, vyn)
+                st.vel_enu_valid = True
+        elif gps_updated and prev_g_ts > 0.0 and 0.04 <= (st.gps_stamp_s - prev_g_ts) <= 1.2:
+            dt_fix = st.gps_stamp_s - prev_g_ts
+            fd_e = clamp((st.east_m - prev_e) / dt_fix, -2.5, 2.5)
+            fd_n = clamp((st.north_m - prev_n) / dt_fix, -2.5, 2.5)
+            st.vx_mps = 0.55 * st.vx_mps + 0.45 * fd_e
+            st.vy_mps = 0.55 * st.vy_mps + 0.45 * fd_n
+            st.vel_enu_valid = True
+        else:
+            st.vel_enu_valid = False
+            st.vx_mps = st.speed_mps * math.cos(st.yaw_rad)
+            st.vy_mps = st.speed_mps * math.sin(st.yaw_rad)
         st.gps_fix = int(msg.get("gps_fix", 0))
         st.satellites = int(msg.get("satellites", st.satellites))
         if "hdop" in msg:
