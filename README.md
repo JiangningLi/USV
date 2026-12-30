@@ -68,21 +68,40 @@ S1 至 S3 中 2 号船执行交会航迹。双船或单船任务可把它作为�
 
 未在船上部署或验证本版。旧版审计记录保留在上一级的上位机审计目录。
 
-## v4 三支柱纯 GPS 在线闭环控制器（下湖 A/B 对照指南）
+## v4.1 / v5 极简三支柱纯 GPS 在线闭环控制器（实船升级与下湖 A/B 对照指南）
 
-本仓库已集成与 *Ocean Engineering* v4 论文完全对齐的极简三支柱在线闭环引擎（`core/v4_online_controller.py`），**无需修改船载 Jetson/MAVROS 代理或飞控固件**，完全复用既有 Wi-Fi UDP、遥控最高优先级、3.5 s 看门狗与电子围栏安全层：
+本仓库已集成与 *Ocean Engineering* v5 论文严格对齐的极简三支柱在线闭环引擎（`core/v4_online_controller.py`），并已完成地固系 GPS 速度修复、定理 1–3 数学升级及 **20×–140× 在线求解提速**（单核 P50 `~0.34 ms`，P95 `< 0.96 ms`，充分适配 Jetson 机载端），完全复用既有 Wi-Fi UDP、遥控最高优先级、3.5 s 看门狗与电子围栏安全层：
 
-- **Pillar 1（纯 GPS 空间阵列剪切观测器）**：在纯 GPS 测速平滑后，利用 3 条编队船的二维空间基线在线求解零散度剪切矩阵 $\hat{G}_{\mathrm{div0}}$ 与阵列可观性 $\sigma_{\min}$；
-- **Pillar 2（5 Hz 连续 2-knot B 样条协同 MPC）**：结合剪切前馈与 2 轮 Gauss-Seidel 协同滚动优化（5 s 预测前瞻 + 电子围栏安全多边形屏障，开阔水面自动退化回零偏移）；
-- **Pillar 3（10 Hz 精确 KKT 二维曲率安全滤子）**：在离散曲率可达盒内闭式求解最小松弛凸二次规划，保证 0 曲率违约。
+- **地固系 ENU 测速与时间戳**：机载代理（`onboard/usv_mavros_agent.py`）订阅 `/mavros/global_position/raw/gps_vel` 与 `/mavros/imu/data`，地面站（`core/fleet_link.py`）优先采用真地固系速度（缺失时按新鲜帧 ENU 差分），保留侧向横漂信息；
+- **Pillar 1（定理 1 CRLB 噪声底收缩 + 定理 2 同时刻对齐缓冲）**：按 `gps_seq` 防重复帧差分，对 3 条编队船进行跨船时间戳对齐，在线求解零散度剪切矩阵 $\hat{G}_{\mathrm{div0}}$、阵列可观性 $\sigma_{\min}$ 与 CRLB 收缩系数；`classic` 模式下同步运行 `shadow_update()` 记录可观测度；
+- **Pillar 2（20× 加速 2-knot B 样条协同 MPC）**：结合剪切前馈、电子围栏安全多边形屏障与预测 CPA 避障，全场景单步求解稳定在 **0.31–0.95 ms**；
+- **Pillar 3（定理 3 精确离散可行核 2D KKT 安全滤子）**：在精确整数步制动可行盒 $\mathcal{V}(L, D_c)$ 内闭式求解最小松弛凸 QP，保证 **0 曲率违约**；
+- **单船标定工具**：`tools/calibrate_single_hull.py` 自动从 `records/*.csv` 拟合每条船的速度增益、一阶惯性 $\tau_s$ 与传输延迟，并检验留出集 `RMSE <= 0.05 m/s` 准入闸门。
 
-### 湖面实测 A/B 对比流程（直接用于论文 Fig. 7）
+### 离线 6-DOF 闭环对照实测（Seed 1218，10 Hz 控制 / 20 Hz 物理，60 项单测 + 80 项子测试全部通过）
 
-1. 启动实船地面站 `./start_real.sh`，完成 4 船勾选、现场两点标定围栏（建议 `25 m × 8 m`）及起航体检；
-2. 在左侧「任务 → 对抗模式与跟踪策略」中选 **`online_avoid`**（实时在线避障，非开环回放），在「船队 → 控制/避障参数热调」中：
-   - **第 1 趟（Baseline）**：选 `classic`，集结并启动跑一趟 S1（正面对遇）或 S2（右舷交叉），`records/` 自动保存完整 GPS 日志；
-   - **第 2 趟（Ours v4 Online）**：选 `v4_online`，在同水域再跑一趟同场景，`records/` 自动追加记录 `controller_mode`、`v4_sigma_min`、`v4_G11/12/21`、`v4_solve_ms`、`v4_curv_viol` 及各船漂移估计 `usv*_chat_e/n`。
-3. 离线 6-DOF A/B 基准与全量测试命令：
+| 场景 | 模式 | 状态 | 编队 RMSE (m) | 最小船距 (m) | 最小障碍净空 (m) | 最小围栏余量 (m) | 曲率违规 | 求解延迟 P50 / P95 (ms) |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| `Form_Current` | `classic` | COMPLETED | 0.079 | 2.015 | — | +0.684 | 0 | — |
+| `Form_Current` | **`v4_online`** | COMPLETED | **0.077** | 1.922 | — | +0.658 | **0** | **0.310 / 0.379** |
+| `S1_Online_Calm` | `classic` | COMPLETED | 0.577 | 1.807 | +0.609 | -0.117 | 0 | — |
+| `S1_Online_Calm` | **`v4_online`** | COMPLETED | **0.275** | **2.016** | **+0.686** | **+0.501** | **0** | **0.343 / 0.927** |
+| `S1_Online_CurWave` | `classic` | COMPLETED | 0.688 | 1.923 | +0.562 | -0.166 | 0 | — |
+| `S1_Online_CurWave` | **`v4_online`** | COMPLETED | **0.278** | 1.703 | **+0.670** | **+0.454** | **0** | **0.342 / 0.930** |
+| `S2_Online_Cur` | `classic` | COMPLETED | 2.337 | 0.744 | +0.883 | -0.092 | 0 | — |
+| `S2_Online_Cur` | **`v4_online`** | COMPLETED | **0.248** | **1.773** | +0.644 | **+0.213** | **0** | **0.341 / 0.954** |
+| `S3_Online_Cur` | `classic` | COMPLETED | 0.764 | 1.716 | +0.702 | -0.243 | 0 | — |
+| `S3_Online_Cur` | **`v4_online`** | COMPLETED | **0.264** | **1.750** | **+0.704** | **+0.307** | **0** | **0.337 / 0.872** |
+
+### 湖面实测三模式 A/B/C 配对消融流程（`classic` vs `v4_a1_drift` vs `v4_online`）
+
+1. 先用 `./onboard/deploy_agents.sh` 部署升级后的机载 MAVROS 代理，并对每条船跑往返阶跃标定：
+   ```sh
+   ./.venv/bin/python tools/calibrate_single_hull.py records/<单船标定日志>.csv --boat usv0
+   ```
+2. 启动实船地面站 `./start_real.sh`，完成 4 船勾选、现场两点标定围栏（建议开阔水域或 `25 m × 8 m`）及起航体检；
+3. 在 Web UI 选择 `online_avoid`，按 ABBA 交替顺序分别切换 **`classic`**（基线）、**`v4_a1_drift`**（同 MPC/安全投影但 $G \equiv 0$）与 **`v4_online`**（完整空间阵列剪切估计），`records/` 自动保存全部 GPS 位置、`controller_mode`、`v4_sigma_min`、`v4_crlb_shrinkage`、`v4_solve_ms` 与 `v4_curv_viol`。
+4. 离线全量回归测试与 6-DOF 基准命令：
 
 ```sh
 ./.venv/bin/python -m pytest -q

@@ -4,6 +4,7 @@ import copy
 import csv
 import math
 import os
+import random
 import tempfile
 import unittest
 
@@ -15,8 +16,12 @@ from core.geofence import GeofenceManager
 from core.mission_loader import MissionManager
 from core.recorder import FormationRecorder
 from core.v4_online_controller import (
+    V4CooperativeBSplineMPC,
     V4ExactKKTVelocitySafetyFilter,
+    V4OnlineFormationController,
     V4SpatialArrayDriftEstimator,
+    _response,
+    _rollout,
     solve_exact_kkt_2d_box_qp,
 )
 from main import create_app, load_config
@@ -62,6 +67,94 @@ class V4PillarMathTests(unittest.TestCase):
         true_c0 = c0 + g_true @ pts["usv0"]
         self.assertLess(math.hypot(ce0 - true_c0[0], cn0 - true_c0[1]), 0.15)
 
+    def test_shear_window_matches_dense_ridge_and_centered_covariance(self) -> None:
+        est = V4SpatialArrayDriftEstimator(window_frames=4, crlb_gamma=0.0)
+        points = np.array([[0.0, 0.0], [1.2, 0.4], [-0.8, 1.5]])
+        flow = np.array([[0.03, 0.02], [-0.04, -0.03]])
+        for k in range(12):
+            xy = points * (1.0 + 0.1 * k)
+            est._fit_shear(np.column_stack((xy, xy @ flow.T)).tolist(), 0.06)
+        # Rebuild just the four retained frames via the dense design matrices.
+        gram, centered, rhs = np.zeros((3, 3)), np.zeros((3, 3)), np.zeros(3)
+        for k in range(8, 12):
+            xy = points * (1.0 + 0.1 * k)
+            decay = 0.85 ** (11 - k)
+            for x, y in xy - xy.mean(axis=0):
+                design = np.array([[x, y, 0], [-y, 0, x]])
+                centered += decay * design.T @ design
+            for i, j in ((0, 1), (0, 2), (1, 2)):
+                x, y = xy[i] - xy[j]
+                design = np.array([[x, y, 0], [-y, 0, x]])
+                w = decay * np.clip((x*x + y*y) / 4, 0.15, 2.5)
+                gram += w * design.T @ design
+                rhs += w * design.T @ flow @ (xy[i] - xy[j])
+        g = np.linalg.solve(gram + 3.5 * np.eye(3), rhs)
+        cov = (0.06 * 0.45) ** 2 * np.linalg.inv(centered + 0.05 * np.eye(3))
+        self.assertAlmostEqual(est.crlb_frob ** 2, np.trace(cov) + cov[0, 0])
+        self.assertAlmostEqual(est.sigma_min ** 2, np.linalg.eigvalsh(gram)[0])
+        np.testing.assert_allclose([est.g1, est.g2, est.g3], g * est.crlb_shrinkage, atol=1e-12)
+        est.reset()
+        np.testing.assert_array_equal(est._moments, np.zeros(9))
+
+    def test_condensed_rollout_matches_saturated_time_steps(self) -> None:
+        rng = np.random.default_rng(42)
+        horizon, dt, tau, kp = 15, 0.20, 0.45, 0.80
+        response, basis, jac = _response(horizon, dt, kp, tau)
+        inputs = rng.normal(size=(4, horizon + 2, 2))
+        drift = rng.normal(scale=0.12, size=(4, 2))
+        knots = rng.normal(size=(4, 2, 2))
+        shifted = inputs.copy()
+        shifted[:, 2:] += basis @ knots
+        np.testing.assert_allclose(response @ shifted, response @ inputs + jac @ knots, atol=1e-12)
+        for speed in (0.65, 100.0):
+            x, v = shifted[:, 0].copy(), shifted[:, 1].copy()
+            expected = []
+            for k in range(horizon):
+                cmd = shifted[:, k + 2] - kp * x - drift
+                cmd /= np.maximum(1.0, np.linalg.norm(cmd, axis=1, keepdims=True) / speed)
+                v += (1.0 - math.exp(-dt / tau)) * (cmd + drift - v)
+                x += dt * v
+                expected.append(x.copy())
+            np.testing.assert_allclose(
+                _rollout(shifted, response, drift, kp, speed), np.stack(expected, axis=1), atol=1e-12
+            )
+
+    def test_kkt_parallel_conflict_weighting_and_three_way_tie(self) -> None:
+        lo, hi = (-1.0, -1.0), (1.0, 1.0)
+        # x >= 0.8 and x <= -0.2 tie at x=0.3. The raw y is still optimal.
+        q = solve_exact_kkt_2d_box_qp((0.9, 0.4), lo, hi, [(2, 0, 1.6), (-1, 0, 0.2)])
+        np.testing.assert_allclose(q, (0.3, 0.4, 0.5), atol=1e-12)
+        q = solve_exact_kkt_2d_box_qp((0, 0), lo, hi, [(1, 1, 1)], w_diag=(4, 1))
+        np.testing.assert_allclose(q, (0.2, 0.8, 0), atol=1e-12)
+        rows = [(1, 0, 0.5), (0, 1, 0.2), (-1, -1, 0.3 * math.sqrt(2) - 0.1)]
+        q = solve_exact_kkt_2d_box_qp((0.9, 0.1), lo, hi, rows)
+        np.testing.assert_allclose(q, (0.2, -0.1, 0.3), atol=1e-12)
+
+    def test_common_epoch_duplicate_gps_does_not_slow_crossing(self) -> None:
+        engine = V4OnlineFormationController(control_hz=20)
+        state = BoatState("usv3", "crossing", "2", "intruder", "real", "red",
+                          connected=True, vx_mps=-0.5, vy_mps=0.3, vel_enu_valid=True,
+                          gps_seq=42, gps_stamp_s=10.0)
+        for _ in range(2):
+            engine.estimator.update(0.05, [], {"usv3": state}, {})
+        self.assertEqual(engine.estimator.intr_vel, (-0.5, 0.3))
+        state.east_m, state.north_m = -0.05, 0.03
+        state.gps_seq, state.gps_stamp_s = 43, 10.1
+        engine.estimator.update(0.05, [], {"usv3": state}, {})
+        np.testing.assert_allclose(engine.estimator.intr_vel, (-0.5, 0.3))
+
+    def test_encounter_side_survives_noisy_cpa_then_releases(self) -> None:
+        mpc = V4CooperativeBSplineMPC()
+        r = np.array([-2.0, 0.0])
+        path = np.column_stack((np.linspace(-1.8, 1.0, 15), np.full(15, 0.2)))
+        first = mpc._encounter("boat", r, path, 1.5, 0.4, 0.45)
+        path[:, 1] *= -1
+        second = mpc._encounter("boat", r, path, 1.5, 0.4, 0.45)
+        self.assertIsNotNone(first)
+        self.assertEqual(first, second)
+        self.assertIsNone(mpc._encounter("boat", r, path + (0, 4), 1.5, 0.4, 0.45))
+        self.assertNotIn("boat", mpc.sides)
+
     def test_exact_kkt_2d_box_qp_and_zero_curvature_violations(self):
         # 1) Feasible multi-contact intersection inside box
         q0, q1, s = solve_exact_kkt_2d_box_qp(
@@ -99,7 +192,10 @@ class V4PillarMathTests(unittest.TestCase):
 
 
 class V4ClosedLoop6DOFTests(unittest.TestCase):
-    def _run_scenario(self, rel_csv: str, tracking_mode: str = "online_avoid", current_e: float = 0.0, current_n: float = 0.0):
+    def _run_scenario(
+        self, rel_csv: str, tracking_mode: str = "online_avoid", current_e: float = 0.0,
+        current_n: float = 0.0, controller_mode: str = "v4_online",
+    ):
         cfg = load_config(os.path.join(ROOT, "config.yaml"))
         mission = MissionManager(float(cfg["origin"]["lat"]), float(cfg["origin"]["lon"]))
         mission.load_waypoints_csv_file(os.path.join(ROOT, rel_csv), mode="auto")
@@ -118,7 +214,7 @@ class V4ClosedLoop6DOFTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             rec = FormationRecorder(tmp)
             ctrl = FormationController(cfg, fleet, mission, geofence, recorder=rec)
-            ctrl.update_params({"controller_mode": "v4_online"})
+            ctrl.update_params({"controller_mode": controller_mode})
             starts = mission.get_start_positions()
             pos = {bid: (p["x"], p["y"], p["yaw"]) for bid, p in starts.items()}
             if mission.intruder_track:
@@ -160,9 +256,46 @@ class V4ClosedLoop6DOFTests(unittest.TestCase):
         self.assertLess(float(np.median(solve_times)), 25.0)
         # Verify v4 telemetry columns persisted to CSV
         self.assertGreater(len(rows), 10)
+        np.testing.assert_allclose(np.diff([float(r["sim_time_s"]) for r in rows]), 0.1, atol=1e-6)
         self.assertEqual(rows[-1]["controller_mode"], "v4_online")
         self.assertIn("v4_sigma_min", rows[-1])
         self.assertIn("usv0_chat_e", rows[-1])
+
+    def test_classic_shadow_and_drift_ablation_recording(self) -> None:
+        route = "data/field_trial_5x25m/csv/formation_only_no_intruder/formation_3usv_50hz.csv"
+        for mode in ("classic", "v4_a1_drift"):
+            with self.subTest(mode=mode):
+                ctrl, rows, times = self._run_scenario(route, current_n=0.14, controller_mode=mode)
+                self.assertEqual(ctrl.state, "COMPLETED")
+                self.assertEqual(rows[-1]["controller_mode"], mode)
+                self.assertGreater(float(rows[-1]["v4_sigma_min"]), 0.0)
+                self.assertTrue(any(float(row["usv0_chat_n"]) != 0.0 for row in rows))
+                if mode == "classic":
+                    self.assertEqual(max(times), 0.0)
+                else:
+                    self.assertGreater(max(times), 0.0)
+                    self.assertEqual(ctrl.v4_engine.get_telemetry()["G_div0"], [0.0] * 3)
+
+    def test_s3_online_clearance_and_latency(self) -> None:
+        from tools.benchmark_v4_vs_classic import CASES, run_case
+        cfg = load_config(os.path.join(ROOT, "config.yaml"))
+        case = next(row[1:] for row in CASES if row[0] == "S3_Online_Cur")
+        self.addCleanup(random.setstate, random.getstate())
+        for hz, seed in ((10, 1218), (10, 2), (20, 11), (20, 1218)):
+            with self.subTest(hz=hz, seed=seed):
+                cfg["controller"]["control_hz"] = hz
+                random.seed(seed)
+                result = run_case(cfg, *case, "v4_online")
+                self.assertEqual(result["state"], "COMPLETED")
+                self.assertGreater(result["min_obs"], 0.40)
+                self.assertLess(result["min_obs"], 100.0)  # a missing contact reports 999
+                self.assertGreater(result["min_peer"], 1.00)
+                self.assertGreater(result["min_wall"], 0.0)
+                self.assertEqual(result["viol"], 0)
+                self.assertLess(result["rmse"], 0.50)
+                self.assertGreater(result["p50_ms"], 0.0)
+                self.assertLess(result["p50_ms"], 0.8)
+                self.assertLess(result["p95_ms"], 3.0)
 
     def test_api_switches_controller_mode_cleanly(self):
         cfg = load_config(os.path.join(ROOT, "config.yaml"))

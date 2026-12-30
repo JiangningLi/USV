@@ -10,6 +10,7 @@ import math
 import threading
 import time
 from collections import deque
+from functools import lru_cache
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
 from core.fleet_link import BaseFleetLink, BoatState
@@ -43,6 +44,10 @@ class FormationController:
         speed_tau = float(cfg.get("sim", {}).get("speed_tau_s", 0.45))
         self.v4_engine = V4OnlineFormationController(speed_tau_s=speed_tau, control_hz=self.control_hz)
         self.v4_engine.estimator.enable_shear = (self.controller_mode != "v4_a1_drift")
+        # Cache only immutable track samples. Apply the live morph anew on
+        # each solve, and invalidate all samples whenever the track changes.
+        self._v4_track_at = lru_cache(maxsize=32)(self.mission.sample_boats)
+        self._v4_track_revision = self.mission.revision
         self._last_dispatched_vel: Dict[str, Tuple[float, float]] = {}
         self.staging_tol_m = float(c.get("staging_tolerance_m", 1.8))
         self.kp_pos = float(c.get("kp_pos", 0.95))
@@ -1028,10 +1033,17 @@ class FormationController:
                             max(0.38 * 2.2 + 0.12, eff_inter_rep - 0.35),
                         )
 
+                        if self._v4_track_revision != self.mission.revision:
+                            self._v4_track_at.cache_clear()
+                            self._v4_track_revision = self.mission.revision
+                        horizon_refs: Dict[float, Dict[str, Dict[str, float]]] = {}
+
                         def _sample_ref_single(bid_q: str, t_q: float) -> Dict[str, float]:
-                            raw_q = self.mission.sample_boats(t_q)
-                            morphed_q = self._apply_morph_refs(raw_q, t_q)
-                            return morphed_q.get(bid_q, refs[bid_q])
+                            if t_q not in horizon_refs:
+                                # Fixed-step horizons overlap up to roundoff.
+                                raw = self._v4_track_at(round(t_q, 9))
+                                horizon_refs[t_q] = self._apply_morph_refs(raw, t_q)
+                            return horizon_refs[t_q].get(bid_q, refs[bid_q])
 
                         is_preplanned = (
                             self.mission.has_preplanned_avoidance
@@ -1070,7 +1082,10 @@ class FormationController:
                                 max_speed=self.max_speed_mps,
                                 ahead_ref=ahead_refs.get(bid),
                                 feedforward=True,
-                                allow_ahead_blend=(math.hypot(ox, oy) < 0.08),
+                                allow_ahead_blend=(
+                                    math.hypot(ox, oy) < 0.08
+                                    and not self.v4_engine.safety_filter.has_correction(bid)
+                                ),
                             )
                     else:
                         for bid in healthy_boats:
@@ -1109,7 +1124,10 @@ class FormationController:
                     voice_text="注意，动态入侵船接近，正在自动避让",
                 )
             if self.recorder and self.recorder.is_recording:
-                self.recorder.record_tick(self.sim_time_s, self.state, states, refs, self.metrics)
+                self.recorder.record_tick(
+                    self.sim_time_s, self.state, states, refs, self.metrics,
+                    use_sim_time=use_fixed_dt and self.state == "RUNNING",
+                )
 
     def _drive_intruder(
         self,

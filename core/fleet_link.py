@@ -36,6 +36,8 @@ from core.hydrodynamics import (
 
 @dataclass
 class BoatState:
+    """Scalar telemetry fields allow independent snapshots via dataclasses.replace."""
+
     boat_id: str
     name: str
     boat_label: str
@@ -399,12 +401,12 @@ class SimFleetLink(BaseFleetLink):
 
     def get_states(self) -> Dict[str, BoatState]:
         with self._lock:
-            return {bid: BoatState(**asdict(b.state)) for bid, b in self._boats.items()}
+            return {bid: replace(b.state) for bid, b in self._boats.items()}
 
     def get_state(self, boat_id: str) -> Optional[BoatState]:
         with self._lock:
             b = self._boats.get(boat_id)
-            return BoatState(**asdict(b.state)) if b else None
+            return replace(b.state) if b else None
 
     def send_goto(
         self, boat_id: str, target_e: float, target_n: float, speed_mps: float, yaw_rad: float
@@ -822,7 +824,7 @@ class RealFleetLink(BaseFleetLink):
                 else:
                     st.link_age_s = 0.0
                     st.connected = True
-                snap = BoatState(**asdict(st))
+                snap = replace(st)
                 if st.source_mode in ("real", "hitl"):
                     for name in ("fc_age_s", "gps_age_s", "heading_age_s"):
                         setattr(snap, name, min(999.0, getattr(st, name) + max(0, age)))

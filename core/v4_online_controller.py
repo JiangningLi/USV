@@ -1,21 +1,8 @@
-"""Minimalist Three-Pillar Pure-GPS Online Closed-Loop Controller (v4) for Real 4-USV Fleets.
+"""GPS-only fleet controller. ENU vectors are (east, north), in metres and seconds.
 
-Designed specifically for the 4-USV pure-GPS + WiFi-UDP + ArduRover GUIDED GCS loop:
-  - Pillar 1 (V4SpatialArrayDriftEstimator):
-      Pure-GPS causal velocity smoothing (anti-jitter) + shear-advected effective drift
-      predictor-corrector + multi-USV 2D spatial-array divergence-free shear Jacobian
-      G_div0 (tr(G_div0) == 0, SO(2)-equivariant Frobenius bound) and live sigma_min.
-  - Pillar 2 (V4CooperativeBSplineMPC):
-      5 Hz dual-rate kinematic shear-equilibrium feedforward + unified continuous 2-knot
-      4D B-spline cooperative slot-offset MPC (H=15, 3.0 s rollout + 2.0 s terminal CPA
-      = 5.0 s lookahead, 2 Gauss-Seidel sweeps in ascending clearance order, exact
-      unconstrained zero-offset decay in open water, geofence safe-polygon barrier).
-  - Pillar 3 (V4ExactKKTVelocitySafetyFilter):
-      10 Hz exact closed-form 2D lexicographic convex QP inside the discrete curvature-
-      reachable box |d_k - 2 d_{k-1} + d_{k-2}| / h^2 <= J_max with exact two-step
-      persistent zero-lock (0 curvature violations by construction).
-
-Zero DVL, zero LiDAR/radar, zero external solver dependencies (pure Python + NumPy).
+Pillar 1 estimates effective drift and trace-free spatial shear at the GPS epoch.
+Pillar 2 plans cooperative two-knot slot offsets at 5 Hz. Pillar 3 projects each
+control command inside the curvature-reachable correction box before speed limiting.
 """
 
 from __future__ import annotations
@@ -24,7 +11,9 @@ import math
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
+from functools import lru_cache
+from itertools import combinations
+from typing import Any, Callable, Deque, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -75,10 +64,7 @@ class _BoatEstState:
 
 
 class V4SpatialArrayDriftEstimator:
-    """Pure-GPS causal drift & multi-vessel 2D spatial-array trace-free shear estimator.
-    Implements Theorem 1 (exact centered CRLB noise-floor shrinkage) and Theorem 2
-    (timestamp-synchronized common-epoch peer differencing eliminating O(tau) UDP delay bias).
-    """
+    """Fit trace-free shear from GPS fixes aligned to a common causal epoch."""
 
     def __init__(
         self,
@@ -93,14 +79,18 @@ class V4SpatialArrayDriftEstimator:
         self.speed_tau_s = max(0.15, float(speed_tau_s))
         self.c_max_mps = float(c_max_mps)
         self.g_max_s = float(g_max_s)
-        self.ridge_lambda = float(ridge_lambda)
+        self.ridge_lambda = max(1e-9, float(ridge_lambda))
         self.window_frames = max(3, int(window_frames))
         self.enable_shear = bool(enable_shear)
         self.crlb_gamma = float(crlb_gamma)
         self.boats: Dict[str, _BoatEstState] = {}
         self.intr_vel: Tuple[float, float] = (0.0, 0.0)
         self.intr_pos: Optional[Tuple[float, float]] = None
-        self._array_hist: Deque[Tuple[np.ndarray, np.ndarray, np.ndarray]] = deque(maxlen=self.window_frames)
+        self._intr_stamp = 0.0
+        self._intr_seq = -1
+        self._array_hist: Deque[np.ndarray] = deque(maxlen=self.window_frames)
+        self._moments = np.zeros(9)
+        self._tail_weight = 0.85 ** self.window_frames
         self.g1: float = 0.0
         self.g2: float = 0.0
         self.g3: float = 0.0
@@ -113,7 +103,10 @@ class V4SpatialArrayDriftEstimator:
         self.boats.clear()
         self.intr_vel = (0.0, 0.0)
         self.intr_pos = None
+        self._intr_stamp = 0.0
+        self._intr_seq = -1
         self._array_hist.clear()
+        self._moments.fill(0.0)
         self.g1 = self.g2 = self.g3 = 0.0
         self.sigma_min = 0.0
         self.crlb_frob = 0.0
@@ -133,22 +126,32 @@ class V4SpatialArrayDriftEstimator:
         alpha_lag = 1.0 - math.exp(-dt / self.speed_tau_s)
         k_c_base = clamp(0.85 * dt, 0.04, 0.16)
 
-        # Smooth intruder GPS velocity causally (anti-jitter on real GPS)
+        # A 20 Hz controller can see the same UDP fix twice. Differentiate
+        # successive fixes over the GPS interval, never a repeated fix.
         ist = states.get("usv3")
         if ist and ist.connected:
+            stamp = ist.gps_stamp_s or self._epoch_clock_s
+            fresh = (ist.gps_seq != self._intr_seq if ist.gps_seq else stamp != self._intr_stamp)
             if self.intr_pos is None:
-                self.intr_pos = (ist.east_m, ist.north_m)
                 self.intr_vel = (ist.vx_mps, ist.vy_mps)
-            else:
-                dvx = (ist.east_m - self.intr_pos[0]) / dt
-                dvy = (ist.north_m - self.intr_pos[1]) / dt
+                fresh = True
+            elif fresh:
+                elapsed = clamp(stamp - self._intr_stamp, 0.04, 1.0) if stamp > self._intr_stamp else dt
+                alpha = clamp(elapsed / 0.25, 0.18, 0.55)
+                dvx = (ist.east_m - self.intr_pos[0]) / elapsed
+                dvy = (ist.north_m - self.intr_pos[1]) / elapsed
                 raw_vx = 0.70 * ist.vx_mps + 0.30 * clamp(dvx, -2.5, 2.5)
                 raw_vy = 0.70 * ist.vy_mps + 0.30 * clamp(dvy, -2.5, 2.5)
                 self.intr_vel = (
-                    (1.0 - alpha_v) * self.intr_vel[0] + alpha_v * raw_vx,
-                    (1.0 - alpha_v) * self.intr_vel[1] + alpha_v * raw_vy,
+                    (1.0 - alpha) * self.intr_vel[0] + alpha * raw_vx,
+                    (1.0 - alpha) * self.intr_vel[1] + alpha * raw_vy,
                 )
+            if fresh:
+                self._intr_stamp, self._intr_seq = stamp, ist.gps_seq
                 self.intr_pos = (ist.east_m, ist.north_m)
+        else:
+            self.intr_pos = None
+            self.intr_vel = (0.0, 0.0)
 
         active_bids: List[str] = []
         for bid in boat_ids:
@@ -180,7 +183,7 @@ class V4SpatialArrayDriftEstimator:
                 continue
 
             # Update finite differences strictly on fresh fixes (prevents duplicate-fix velocity drop to 0!)
-            is_fresh = (seq_fix == 0) or (seq_fix != bs.last_gps_seq) or (abs(t_fix - bs.last_gps_stamp_s) > 1e-3)
+            is_fresh = seq_fix != bs.last_gps_seq if seq_fix else t_fix != bs.last_gps_stamp_s
             dt_fix = clamp(t_fix - bs.last_gps_stamp_s, 0.04, 1.0) if (is_fresh and t_fix > bs.last_gps_stamp_s) else dt
             dp_e = st.east_m - bs.pos_e
             dp_n = st.north_m - bs.pos_n
@@ -220,80 +223,74 @@ class V4SpatialArrayDriftEstimator:
             bs.hist.append((bs.last_gps_stamp_s, bs.pos_e, bs.pos_n, bs.chat_e, bs.chat_n))
             active_bids.append(bid)
 
-        # Theorem 2 (Common-Epoch Buffering) + Theorem 1 (Centered CRLB Noise-Floor Shrinkage)
-        if len(active_bids) >= 2:
-            ata = np.zeros((3, 3), dtype=np.float64)
-            atb = np.zeros(3, dtype=np.float64)
-            ata_cent = np.zeros((3, 3), dtype=np.float64)
-
-            # Common causal epoch = oldest latest-timestamp across active boats (eliminates O(tau) skew!)
-            t_common = min(self.boats[b].last_gps_stamp_s for b in active_bids)
-            aligned: List[Tuple[float, float, float, float]] = []
-            for b in active_bids:
-                bh = self.boats[b].hist
-                best_sample = min(bh, key=lambda rec: abs(rec[0] - t_common))
-                if abs(best_sample[0] - t_common) <= 0.35:
-                    aligned.append((best_sample[1], best_sample[2], best_sample[3], best_sample[4]))
-
-            if len(aligned) >= 2:
-                mx = sum(a[0] for a in aligned) / len(aligned)
-                my = sum(a[1] for a in aligned) / len(aligned)
-                for xi, yi, _, _ in aligned:
-                    rx_c, ry_c = xi - mx, yi - my
-                    ac0 = np.array([rx_c, ry_c, 0.0], dtype=np.float64)
-                    ac1 = np.array([-ry_c, 0.0, rx_c], dtype=np.float64)
-                    ata_cent += np.outer(ac0, ac0) + np.outer(ac1, ac1)
-
-                for i in range(len(aligned)):
-                    xi, yi, cei, cni = aligned[i]
-                    for j in range(i + 1, len(aligned)):
-                        xj, yj, cej, cnj = aligned[j]
-                        dx, dy = xj - xi, yj - yi
-                        dist = math.hypot(dx, dy)
-                        if dist < 0.65:
-                            continue
-                        w = clamp((dist / 2.0) ** 2, 0.15, 2.5)
-                        dce, dcn = cej - cei, cnj - cni
-                        a0 = np.array([dx, dy, 0.0], dtype=np.float64)
-                        a1 = np.array([-dy, 0.0, dx], dtype=np.float64)
-                        ata += w * (np.outer(a0, a0) + np.outer(a1, a1))
-                        atb += w * (a0 * dce + a1 * dcn)
-                self._array_hist.append((ata, atb, ata_cent))
-
-            if self._array_hist:
-                h_sum = np.zeros((3, 3), dtype=np.float64)
-                b_sum = np.zeros(3, dtype=np.float64)
-                hc_sum = np.zeros((3, 3), dtype=np.float64)
-                n_f = len(self._array_hist)
-                for idx, (hk, bk, hck) in enumerate(self._array_hist):
-                    decay = 0.85 ** (n_f - 1 - idx)
-                    h_sum += decay * hk
-                    b_sum += decay * bk
-                    hc_sum += decay * hck
-                eigvals = np.linalg.eigvalsh(h_sum)
-                self.sigma_min = float(math.sqrt(max(0.0, float(eigvals[0]))))
-
-                if self.enable_shear:
-                    reg = h_sum + self.ridge_lambda * np.eye(3, dtype=np.float64)
-                    theta = np.linalg.solve(reg, b_sum)
-                    g1_r, g2_r, g3_r = float(theta[0]), float(theta[1]), float(theta[2])
-                    # Theorem 1 CRLB noise-floor shrinkage
-                    sigma_c = max(0.02, float(np.mean([self.boats[b].innov_rms for b in active_bids])) * 0.45)
-                    cov_t = (sigma_c ** 2) * np.linalg.inv(hc_sum + 0.05 * np.eye(3, dtype=np.float64))
-                    crlb2 = max(0.0, float(2.0 * cov_t[0, 0] + cov_t[1, 1] + cov_t[2, 2]))
-                    self.crlb_frob = math.sqrt(crlb2)
-                    gf2 = 2.0 * g1_r * g1_r + g2_r * g2_r + g3_r * g3_r
-                    shrink = max(0.0, gf2 - self.crlb_gamma * crlb2) / (gf2 + 1e-9)
-                    self.crlb_shrinkage = float(shrink)
-                    self.g1, self.g2, self.g3 = _sat_frob_div0(
-                        shrink * g1_r, shrink * g2_r, shrink * g3_r, self.g_max_s
-                    )
-                else:
-                    self.g1 = self.g2 = self.g3 = 0.0
-                    self.crlb_frob = 0.0
-                    self.crlb_shrinkage = 0.0
+        if len(active_bids) < 2:
+            self.sigma_min = 0.0
+            return
+        boats = [self.boats[b] for b in active_bids]
+        epoch = min(bs.last_gps_stamp_s for bs in boats)
+        aligned = []
+        for bs in boats:
+            fix = bs.hist[-1]
+            if fix[0] != epoch:
+                fix = min(bs.hist, key=lambda rec: abs(rec[0] - epoch))
+            if abs(fix[0] - epoch) <= 0.35:
+                aligned.append(fix[1:])
+        if len(aligned) >= 2:
+            self._fit_shear(aligned, sum(bs.innov_rms for bs in boats) / len(boats))
         else:
             self.sigma_min = 0.0
+
+    def _fit_shear(self, aligned: Sequence[Tuple[float, float, float, float]], noise: float) -> None:
+        """Accumulate the three independent moments of each trace-free design Gramian."""
+        xx = yy = xy = b0 = b1 = b2 = cx = cy = cxy = 0.0
+        for (x, y, e, n), (xj, yj, ej, nj) in combinations(aligned, 2):
+            dx, dy = xj - x, yj - y
+            # Sum of all pair outer products / N = centered sum of squares.
+            cx += dx * dx
+            cy += dy * dy
+            cxy += dx * dy
+            dist2 = dx * dx + dy * dy
+            if dist2 < 0.65 ** 2:
+                continue
+            w = clamp(dist2 * 0.25, 0.15, 2.5)
+            xx += w * dx * dx
+            yy += w * dy * dy
+            xy += w * dx * dy
+            b0 += w * (dx * (ej - e) - dy * (nj - n))
+            b1 += w * dy * (ej - e)
+            b2 += w * dx * (nj - n)
+
+        count = len(aligned)
+        frame = np.array([xx, yy, xy, b0, b1, b2, cx / count, cy / count, cxy / count])
+        self._moments *= 0.85
+        if len(self._array_hist) == self.window_frames:
+            self._moments -= self._tail_weight * self._array_hist[0]
+        self._array_hist.append(frame)
+        self._moments += frame
+        xx, yy, xy, b0, b1, b2, cx, cy, cxy = self._moments.tolist()
+        gram = ((xx + yy, xy, -xy), (xy, yy, 0.0), (-xy, 0.0, xx))
+        self.sigma_min = math.sqrt(max(0.0, np.linalg.eigvalsh(gram)[0]))
+        if not self.enable_shear:
+            self.g1 = self.g2 = self.g3 = self.crlb_frob = self.crlb_shrinkage = 0.0
+            return
+
+        # Eliminate the two uncoupled diagonal entries. The same Schur
+        # complement gives tr(diag(2,1,1) @ inv(centered_gram + .05 I)).
+        ridge = self.ridge_lambda
+        inv_y, inv_x = 1.0 / (yy + ridge), 1.0 / (xx + ridge)
+        schur = xx + yy + ridge - xy * xy * (inv_y + inv_x)
+        g1 = (b0 - xy * (b1 * inv_y - b2 * inv_x)) / schur
+        g2, g3 = (b1 - xy * g1) * inv_y, (b2 + xy * g1) * inv_x
+        inv_y, inv_x = 1.0 / (cy + 0.05), 1.0 / (cx + 0.05)
+        schur = cx + cy + 0.05 - cxy * cxy * (inv_y + inv_x)
+        crlb2 = max(0.02, noise * 0.45) ** 2 * (
+            inv_y + inv_x + (2.0 + cxy ** 2 * (inv_y ** 2 + inv_x ** 2)) / schur
+        )
+        self.crlb_frob = math.sqrt(crlb2)
+        gf2 = 2.0 * g1 * g1 + g2 * g2 + g3 * g3
+        shrink = max(0.0, gf2 - self.crlb_gamma * crlb2) / (gf2 + 1e-9)
+        self.crlb_shrinkage = shrink
+        self.g1, self.g2, self.g3 = _sat_frob_div0(shrink * g1, shrink * g2, shrink * g3, self.g_max_s)
 
     def get_effective_drift(self, bid: str, vref_e: float, vref_n: float, tau_lead: float = 0.40) -> Tuple[float, float]:
         """Return causal drift + kinematic shear lag preview c_hat + G_div0 (tau_lead * v_ref)."""
@@ -333,7 +330,7 @@ def solve_exact_kkt_2d_box_qp(
     """Exact closed-form 2D lexicographic convex QP:
       Stage 1: s* = min_{q in [lo, hi], s >= 0} s   s.t.  a_j^T q + s >= b_j
       Stage 2: q* = argmin_{q in [lo, hi], A q >= b - s* 1} 0.5 ||q - q_raw||_W^2
-    Returns (q0*, q1*, s*). Machine-precision KKT (<1e-13) with zero penalty weights.
+    Returns (q0*, q1*, s*). Normals are scaled to unit length so slack is in m/s.
     """
     xlo, ylo = float(q_lo[0]), float(q_lo[1])
     xhi, yhi = float(q_hi[0]), float(q_hi[1])
@@ -349,151 +346,70 @@ def solve_exact_kkt_2d_box_qp(
     if not constraints:
         return xr, yr, 0.0
 
-    # Normalize constraints to unit-norm normals for exact slack scaling
-    norm_cons: List[Tuple[float, float, float]] = []
-    for a0, a1, b in constraints:
-        nrm = math.hypot(a0, a1)
-        if nrm > 1e-12:
-            norm_cons.append((a0 / nrm, a1 / nrm, b / nrm))
-    if not norm_cons:
+    rows = []
+    for a, b, c in constraints:
+        length = math.hypot(a, b)
+        if length > 1e-12:
+            rows.append((a / length, b / length, c / length))
+    if all(a * xr + b * yr >= c for a, b, c in rows):
         return xr, yr, 0.0
 
-    # Quick check: is clipped q_raw already strictly feasible with s=0?
-    if all(a0 * xr + a1 * yr >= b - 1e-12 for a0, a1, b in norm_cons):
-        return xr, yr, 0.0
+    wx, wy = w_diag
+    if wx <= 0 or wy <= 0:
+        raise ValueError("QP weights must be positive")
+    x0, y0 = q_raw
+    corners = [(x, y) for x in (xlo, xhi) for y in (ylo, yhi)]
 
-    def _max_viol(px: float, py: float) -> float:
-        mv = 0.0
-        for a0, a1, b in norm_cons:
-            v = b - (a0 * px + a1 * py)
-            if v > mv:
-                mv = v
-        return mv
+    def edge_hits(a: float, b: float, c: float) -> Iterator[Tuple[float, float]]:
+        """Intersections with supporting lines of the four sides, including degenerate boxes."""
+        if abs(b) > 1e-12:
+            for x in (xlo, xhi):
+                yield x, (c - a * x) / b
+        if abs(a) > 1e-12:
+            for y in (ylo, yhi):
+                yield (c - b * y) / a, y
 
-    # Stage 1: Exact global minimum slack s* over the 2D box
-    # Candidate minimizers of max_j (b_j - a_j^T q) on a 2D rectangle occur at:
-    #   (a) box corners, (b) boundary-edge intersections of pairs, (c) interior intersections
-    #   of 2 constraints with equal violation, (d) single-constraint boundary projections.
-    s_candidates: List[Tuple[float, float]] = [
-        (xlo, ylo), (xlo, yhi), (xhi, ylo), (xhi, yhi), (xr, yr),
-    ]
-    m = len(norm_cons)
-    # Single-constraint intersections with the 4 box edges
-    for a0, a1, b in norm_cons:
-        if abs(a1) > 1e-12:
-            for xb in (xlo, xhi):
-                yb = clamp((b - a0 * xb) / a1, ylo, yhi)
-                s_candidates.append((xb, yb))
-        if abs(a0) > 1e-12:
-            for yb in (ylo, yhi):
-                xb = clamp((b - a1 * yb) / a0, xlo, xhi)
-                s_candidates.append((xb, yb))
-        # Closest point on half-space boundary to box center
-        xc, yc = 0.5 * (xlo + xhi), 0.5 * (ylo + yhi)
-        gap = b - (a0 * xc + a1 * yc)
-        if gap > 0.0:
-            s_candidates.append((clamp(xc + gap * a0, xlo, xhi), clamp(yc + gap * a1, ylo, yhi)))
+    def intersection(a: float, b: float, c: float, d: float, e: float, f: float) -> Iterator[Tuple[float, float]]:
+        det = a * e - b * d
+        if abs(det) > 1e-12:
+            yield (c * e - b * f) / det, (a * f - c * d) / det
 
-    # Pairwise intersections for s=0 and equal-slack minimax lines
-    for i in range(m):
-        a0, a1, bi = norm_cons[i]
-        for j in range(i + 1, m):
-            c0, c1, bj = norm_cons[j]
-            det = a0 * c1 - a1 * c0
-            if abs(det) > 1e-12:
-                # Exact intersection at s = 0
-                px = (bi * c1 - a1 * bj) / det
-                py = (a0 * bj - bi * c0) / det
-                if xlo - 1e-9 <= px <= xhi + 1e-9 and ylo - 1e-9 <= py <= yhi + 1e-9:
-                    s_candidates.append((clamp(px, xlo, xhi), clamp(py, ylo, yhi)))
-                # Equal-slack bisector (a_i - a_j)^T q = b_i - b_j intersected with box edges
-                d0, d1, db = a0 - c0, a1 - c1, bi - bj
-                if abs(d1) > 1e-12:
-                    for xb in (xlo, xhi):
-                        yb = clamp((db - d0 * xb) / d1, ylo, yhi)
-                        s_candidates.append((xb, yb))
-                if abs(d0) > 1e-12:
-                    for yb in (ylo, yhi):
-                        xb = clamp((db - d1 * yb) / d0, xlo, xhi)
-                        s_candidates.append((xb, yb))
-            # Triple equal-slack vertices
-            for k in range(j + 1, m):
-                e0, e1, bk = norm_cons[k]
-                # Solve [a0 a1 1; c0 c1 1; e0 e1 1] [x, y, s]^T = [bi, bj, bk]^T
-                mat = np.array([[a0, a1, 1.0], [c0, c1, 1.0], [e0, e1, 1.0]], dtype=np.float64)
-                if abs(float(np.linalg.det(mat))) > 1e-10:
-                    sol = np.linalg.solve(mat, np.array([bi, bj, bk], dtype=np.float64))
-                    px, py = float(sol[0]), float(sol[1])
-                    if xlo - 1e-9 <= px <= xhi + 1e-9 and ylo - 1e-9 <= py <= yhi + 1e-9:
-                        s_candidates.append((clamp(px, xlo, xhi), clamp(py, ylo, yhi)))
+    def inside(x: float, y: float) -> bool:
+        return xlo - 1e-10 <= x <= xhi + 1e-10 and ylo - 1e-10 <= y <= yhi + 1e-10
 
-    s_star = min(_max_viol(px, py) for px, py in s_candidates)
-    s_star = max(0.0, s_star)
+    def project(slack: float) -> Optional[Tuple[float, float]]:
+        # A weighted projection in 2D has at most two independent active rows.
+        shifted = [(a, b, c - slack) for a, b, c in rows]
+        candidates = corners + [(xr, yr)]
+        for a, b, c in shifted:
+            scale = (c - a * x0 - b * y0) / (a * a / wx + b * b / wy)
+            candidates.append((x0 + scale * a / wx, y0 + scale * b / wy))
+            candidates.extend(edge_hits(a, b, c))
+        for first, second in combinations(shifted, 2):
+            candidates.extend(intersection(*first, *second))
+        best, cost = None, math.inf
+        for x, y in candidates:
+            if inside(x, y) and all(a * x + b * y >= c - 1e-10 for a, b, c in shifted):
+                value = wx * (x - x0) ** 2 + wy * (y - y0) ** 2
+                if value < cost:
+                    best, cost = (clamp(x, xlo, xhi), clamp(y, ylo, yhi)), value
+        return best
 
-    # Stage 2: Exact minimum W-distance to q_raw subject to box & A q >= b - s* 1
-    wx, wy = float(w_diag[0]), float(w_diag[1])
-    inv_wx, inv_wy = 1.0 / max(1e-9, wx), 1.0 / max(1e-9, wy)
-    tol = 1e-8
-    shifted = [(a0, a1, b - s_star) for a0, a1, b in norm_cons]
+    solution = project(0.0)
+    if solution is not None:
+        return solution[0], solution[1], 0.0
 
-    def _feasible(px: float, py: float) -> bool:
-        if px < xlo - tol or px > xhi + tol or py < ylo - tol or py > yhi + tol:
-            return False
-        for a0, a1, bs in shifted:
-            if a0 * px + a1 * py < bs - tol:
-                return False
-        return True
-
-    q_cands: List[Tuple[float, float]] = [
-        (xr, yr), (xlo, ylo), (xlo, yhi), (xhi, ylo), (xhi, yhi),
-    ]
-    # Single-constraint W-orthogonal projections + box edge intersections
-    for a0, a1, bs in shifted:
-        denom = a0 * a0 * inv_wx + a1 * a1 * inv_wy
-        if denom > 1e-12:
-            lam = (bs - (a0 * q_raw[0] + a1 * q_raw[1])) / denom
-            px = q_raw[0] + lam * a0 * inv_wx
-            py = q_raw[1] + lam * a1 * inv_wy
-            q_cands.append((clamp(px, xlo, xhi), clamp(py, ylo, yhi)))
-        if abs(a1) > 1e-12:
-            for xb in (xlo, xhi):
-                yb = (bs - a0 * xb) / a1
-                if ylo - tol <= yb <= yhi + tol:
-                    q_cands.append((xb, clamp(yb, ylo, yhi)))
-        if abs(a0) > 1e-12:
-            for yb in (ylo, yhi):
-                xb = (bs - a1 * yb) / a0
-                if xlo - tol <= xb <= xhi + tol:
-                    q_cands.append((clamp(xb, xlo, xhi), yb))
-
-    # Pairwise shifted constraint intersections
-    for i in range(m):
-        a0, a1, bi = shifted[i]
-        for j in range(i + 1, m):
-            c0, c1, bj = shifted[j]
-            det = a0 * c1 - a1 * c0
-            if abs(det) > 1e-12:
-                px = (bi * c1 - a1 * bj) / det
-                py = (a0 * bj - bi * c0) / det
-                if xlo - tol <= px <= xhi + tol and ylo - tol <= py <= yhi + tol:
-                    q_cands.append((clamp(px, xlo, xhi), clamp(py, ylo, yhi)))
-
-    best_q: Optional[Tuple[float, float]] = None
-    best_obj = float("inf")
-    for px, py in q_cands:
-        if _feasible(px, py):
-            obj = 0.5 * (wx * (px - q_raw[0]) ** 2 + wy * (py - q_raw[1]) ** 2)
-            if obj < best_obj:
-                best_obj = obj
-                best_q = (clamp(px, xlo, xhi), clamp(py, ylo, yhi))
-
-    if best_q is None:
-        # Fallback to best s_candidate (guaranteed non-empty)
-        best_q = min(
-            s_candidates,
-            key=lambda pt: (_max_viol(pt[0], pt[1]), 0.5 * (wx * (pt[0] - q_raw[0]) ** 2 + wy * (pt[1] - q_raw[1]) ** 2)),
-        )
-    return best_q[0], best_q[1], s_star
+    # Positive minimax slack occurs at a corner, a tie on an edge (including
+    # antiparallel rows), or a three-way tie in the interior. Eliminate s.
+    vertices = corners.copy()
+    for (a, b, c), (d, e, f) in combinations(rows, 2):
+        vertices.extend(edge_hits(a - d, b - e, c - f))
+    for (a, b, c), (d, e, f), (g, h, i) in combinations(rows, 3):
+        vertices.extend(intersection(a - d, b - e, c - f, a - g, b - h, c - i))
+    slack, x, y = min((max(c - a * x - b * y for a, b, c in rows), x, y)
+                      for x, y in vertices if inside(x, y))
+    px, py = project(slack) or (clamp(x, xlo, xhi), clamp(y, ylo, yhi))
+    return px, py, slack
 
 
 @dataclass
@@ -505,7 +421,7 @@ class _CurvMem:
 
 
 class V4ExactKKTVelocitySafetyFilter:
-    """10 Hz Exact-KKT 2D Curvature-Safe Projection with Two-Step Persistent Zero-Lock."""
+    """Control-rate Exact-KKT 2D Curvature-Safe Projection with Two-Step Persistent Zero-Lock."""
 
     def __init__(
         self,
@@ -525,6 +441,11 @@ class V4ExactKKTVelocitySafetyFilter:
         self.curvature_violations = 0
         self.active_ticks = 0
 
+    def has_correction(self, bid: str) -> bool:
+        """A projected velocity must not be blended back toward the nominal slot."""
+        mem = self._mem.get(bid)
+        return bool(mem and (abs(mem.d_m1_e) > 1e-9 or abs(mem.d_m1_n) > 1e-9))
+
     @staticmethod
     def _brake_1d(dm1: float, dm2: float, L: float) -> float:
         """Exact discrete double-integrator decay back into the zero-lock ball |c|<=L & |d|<=L."""
@@ -532,7 +453,6 @@ class V4ExactKKTVelocitySafetyFilter:
         if abs(c) <= L and abs(dm1) <= L:
             return 0.0
         # Target velocity to brake dm1 toward 0 within acceleration bound L
-        v = dm1 - dm2
         # Optimal discrete stopping speed: sign(-dm1) * min(|dm1|, sqrt(2*L*|dm1|))
         if abs(dm1) <= 1e-12:
             d_des = 0.0
@@ -584,30 +504,27 @@ class V4ExactKKTVelocitySafetyFilter:
             mem = _CurvMem()
             self._mem[bid] = mem
 
+        if not barriers and mem.d_m1_e == mem.d_m2_e == mem.d_m1_n == mem.d_m2_n == 0.0:
+            vx, vy = _sat_norm2(*v_raw, max_speed)
+            return vx, vy, False
+
         d_lo_e, d_hi_e = self._viable_box_1d(mem.d_m1_e, mem.d_m2_e, L, self.d_cap)
         d_lo_n, d_hi_n = self._viable_box_1d(mem.d_m1_n, mem.d_m2_n, L, self.d_cap)
 
-        # Check if any barrier is active at v_raw
-        active_barriers = [
-            (ux, uy, vmin)
-            for (ux, uy, vmin) in barriers
-            if (ux * v_raw[0] + uy * v_raw[1]) < vmin - 1e-6
-        ]
-
-        intervened = False
-        if not active_barriers:
-            # Phase A / C: Persistent two-step zero-lock or curvature-safe unwind to 0
-            d_e = self._brake_1d(mem.d_m1_e, mem.d_m2_e, L)
-            d_n = self._brake_1d(mem.d_m1_n, mem.d_m2_n, L)
-            d_e = clamp(d_e, d_lo_e, d_hi_e)
-            d_n = clamp(d_n, d_lo_n, d_hi_n)
-        else:
-            intervened = True
+        # Test the reachable unwind, then keep *all* half-spaces in the
+        # projection: a correction for one contact can activate another.
+        d_e = clamp(self._brake_1d(mem.d_m1_e, mem.d_m2_e, L), d_lo_e, d_hi_e)
+        d_n = clamp(self._brake_1d(mem.d_m1_n, mem.d_m2_n, L), d_lo_n, d_hi_n)
+        intervened = any(
+            ux * (v_raw[0] + d_e) + uy * (v_raw[1] + d_n) < vmin - 1e-9
+            for ux, uy, vmin in barriers
+        )
+        if intervened:
             self.active_ticks += 1
             # Map d-box directly to exact applied velocity box [v_raw + d_lo, v_raw + d_hi]
             v_lo = (v_raw[0] + d_lo_e, v_raw[1] + d_lo_n)
             v_hi = (v_raw[0] + d_hi_e, v_raw[1] + d_hi_n)
-            vx_opt, vy_opt, _ = solve_exact_kkt_2d_box_qp(v_raw, v_lo, v_hi, active_barriers)
+            vx_opt, vy_opt, _ = solve_exact_kkt_2d_box_qp(v_raw, v_lo, v_hi, barriers)
             d_e = clamp(vx_opt - v_raw[0], d_lo_e, d_hi_e)
             d_n = clamp(vy_opt - v_raw[1], d_lo_n, d_hi_n)
 
@@ -620,13 +537,7 @@ class V4ExactKKTVelocitySafetyFilter:
         mem.d_m2_e, mem.d_m2_n = mem.d_m1_e, mem.d_m1_n
         mem.d_m1_e, mem.d_m1_n = d_e, d_n
 
-        vx_app = v_raw[0] + d_e
-        vy_app = v_raw[1] + d_n
-        spd = math.hypot(vx_app, vy_app)
-        if spd > max_speed and spd > 1e-9:
-            sc = max_speed / spd
-            vx_app *= sc
-            vy_app *= sc
+        vx_app, vy_app = _sat_norm2(v_raw[0] + d_e, v_raw[1] + d_n, max_speed)
         return vx_app, vy_app, intervened
 
 
@@ -634,204 +545,156 @@ class V4ExactKKTVelocitySafetyFilter:
 # Pillar 2: Unified Continuous 2-Knot B-Spline Cooperative MPC (5 Hz Macro)
 # ---------------------------------------------------------------------------
 
-def _bspline_basis(H: int) -> Tuple[np.ndarray, np.ndarray]:
-    """Smooth 2-knot B-spline basis (w0, w1) over H macro steps.
-    w0 carries immediate maneuver authority (peaks early at ~0.8 s), w1 shapes mid/late re-formation.
+@lru_cache(maxsize=16)
+def _response(horizon: int, dt: float, kp: float, tau: float) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Condense first-order lag and position feedback into a causal linear rollout.
+
+    For either ENU axis, [H,H+2] maps (p0, v0, ref_v + kp*ref_p) to
+    positions. The two [H,2] matrices map linear B-spline knots to
+    command increments and unsaturated position increments respectively.
     """
-    u = np.linspace(0.0, 1.0, H, dtype=np.float64)
-    w0 = np.clip(0.55 * (1.0 - u) ** 2 + 1.85 * u * (1.0 - u), 0.0, 1.0)
-    w1 = np.clip(2.40 * (u ** 1.2) * (1.0 - 0.72 * u), 0.0, 1.0)
-    return w0, w1
+    alpha = 1.0 - math.exp(-dt / max(0.15, tau))
+    basis = np.eye(horizon + 2)
+    p, v = basis[:2]
+    response = np.empty((horizon, horizon + 2))
+    for k, command in enumerate(basis[2:]):
+        v = v + alpha * (command - kp * p - v)
+        p = p + dt * v
+        response[k] = p
+    u = np.linspace(0.0, 1.0, horizon)
+    command_basis = kp * np.column_stack((1.0 - u, u))
+    return response, command_basis, response[:, 2:] @ command_basis
+
+
+def _rollout(
+    inputs: np.ndarray, response: np.ndarray, drift: np.ndarray, kp: float, speed: float,
+) -> np.ndarray:
+    """Exact lagged rollout, [B,H+2,2] inputs and [B,2] drift to [B,H,2] ENU.
+
+    The condensed prediction is exact until a speed limit binds. A clipped
+    command is an additive input error. Its causal response changes only this
+    sample and later ones, so correct the affected suffix in time order.
+    """
+    plans = response @ inputs
+    commands = inputs[:, 2:] - drift[:, None, :]
+    commands[:, 0] -= kp * inputs[:, 0]
+    commands[:, 1:] -= kp * plans[:, :-1]
+    speeds2 = np.einsum("ijk,ijk->ij", commands, commands)
+    saturated = speeds2 > speed * speed
+    if not saturated.any():
+        return plans
+    for i in np.flatnonzero(saturated.any(axis=1)):
+        for k in range(int(saturated[i].argmax()), plans.shape[1]):
+            vx, vy = commands[i, k]
+            norm = math.hypot(vx, vy)
+            if norm > speed:
+                correction = response[k:, k + 2, None] * (commands[i, k] * (speed / norm - 1.0))
+                plans[i, k:] += correction
+                commands[i, k + 1:] -= kp * correction[:-1]
+    return plans
+
+
+@lru_cache(maxsize=16)
+def _edges(polygon: Tuple[Tuple[float, float], ...]) -> Tuple[Tuple[float, float, float], ...]:
+    """Unit inward half-spaces nx*x + ny*y >= b of the convex safe polygon."""
+    if len(polygon) < 3:
+        return ()
+    cx, cy = (sum(axis) / len(polygon) for axis in zip(*polygon))
+    edges = []
+    for (x, y), (ex, ey) in zip(polygon, polygon[1:] + polygon[:1]):
+        nx, ny = y - ey, ex - x
+        length = math.hypot(nx, ny)
+        if length < 1e-9:
+            continue
+        if (cx - x) * nx + (cy - y) * ny < 0:
+            length = -length
+        nx, ny = nx / length, ny / length
+        edges.append((nx, ny, nx * x + ny * y))
+    return tuple(edges)
+
+
+@lru_cache(maxsize=16)
+def _wall_arrays(edges: Tuple[Tuple[float, float, float], ...]) -> Tuple[np.ndarray, np.ndarray]:
+    """Return the convex geofence normals [2,E] and supporting offsets [E]."""
+    planes = np.asarray(edges).T
+    return planes[:2], planes[2]
+
+
+# Extra hull clearance beyond the configured intrusion margin. Plan with
+# more room than the control-rate barrier to absorb lag and GPS scatter.
+_PLAN_RESERVE_M = 0.32
+_BARRIER_RESERVE_M = 0.21
+
+
+def _cpa_time(x: float, y: float, vx: float, vy: float, horizon: float) -> float:
+    """Time of closest approach for relative ENU position and velocity."""
+    return clamp(-(x * vx + y * vy) / max(1e-9, vx * vx + vy * vy), 0.0, horizon)
+
+
+def _tangent(x: float, y: float, radius: float, side: float) -> Tuple[float, float]:
+    """Outward normal to the selected tangent of the collision disc."""
+    d = max(math.hypot(x, y), 1e-9)
+    radial = min(1.0, radius / d)
+    lateral = side * math.sqrt(1.0 - radial * radial)
+    return (radial * x - lateral * y) / d, (radial * y + lateral * x) / d
 
 
 class V4CooperativeBSplineMPC:
-    """5 Hz Unified Continuous 2-Knot B-Spline Cooperative MPC with Gauss-Seidel Sweeps."""
+    """Condensed two-knot MPC with two Gauss-Seidel sweeps over predicted contacts."""
 
     def __init__(
-        self,
-        horizon_steps: int = 15,
-        dt_macro: float = 0.20,
-        terminal_cpa_s: float = 2.0,
+        self, horizon_steps: int = 15, dt_macro: float = 0.20, terminal_cpa_s: float = 2.0,
         knot_x_bounds: Tuple[float, float] = (-0.90, 1.10),
         knot_y_bounds: Tuple[float, float] = (-1.85, 1.85),
     ) -> None:
-        self.H = int(horizon_steps)
+        self.H = max(2, int(horizon_steps))
         self.dt_m = float(dt_macro)
         self.terminal_cpa_s = float(terminal_cpa_s)
-        self.kx_lo, self.kx_hi = float(knot_x_bounds[0]), float(knot_x_bounds[1])
-        self.ky_lo, self.ky_hi = float(knot_y_bounds[0]), float(knot_y_bounds[1])
-        self.w0, self.w1 = _bspline_basis(self.H)
+        self._times = np.arange(1, self.H + 1)[:, None] * self.dt_m
+        self._lo, self._hi = np.array([knot_x_bounds, knot_y_bounds]).T
         self.knots: Dict[str, np.ndarray] = {}
         self.last_plans: Dict[str, np.ndarray] = {}
+        self.sides: Dict[str, float] = {}
 
     def reset(self) -> None:
         self.knots.clear()
         self.last_plans.clear()
+        self.sides.clear()
 
-    def _rollout_batch(
-        self,
-        p0: Tuple[float, float],
-        v0: Tuple[float, float],
-        ref_xy: np.ndarray,
-        ref_v: np.ndarray,
-        drift_e: float,
-        drift_n: float,
-        knots: np.ndarray,
-        kp_pos: float,
-        max_speed: float,
-        speed_tau_s: float,
-    ) -> np.ndarray:
-        """Vectorized H-step ENU rollout for B candidate knots [B, 4] -> [B, H, 2]."""
-        B = int(knots.shape[0])
-        H = self.H
-        dt = self.dt_m
-        alpha_lag = 1.0 - math.exp(-dt / max(0.15, speed_tau_s))
-        px = np.full(B, float(p0[0]), dtype=np.float64)
-        py = np.full(B, float(p0[1]), dtype=np.float64)
-        vx = np.full(B, float(v0[0]), dtype=np.float64)
-        vy = np.full(B, float(v0[1]), dtype=np.float64)
-        traj = np.empty((B, H, 2), dtype=np.float64)
-        dx0 = knots[:, 0]
-        dy0 = knots[:, 1]
-        dx1 = knots[:, 2]
-        dy1 = knots[:, 3]
-        for k in range(H):
-            w0k = float(self.w0[k])
-            w1k = float(self.w1[k])
-            rx = float(ref_xy[k, 0]) + w0k * dx0 + w1k * dx1
-            ry = float(ref_xy[k, 1]) + w0k * dy0 + w1k * dy1
-            vcmd_x = float(ref_v[k, 0]) + kp_pos * (rx - px) - drift_e
-            vcmd_y = float(ref_v[k, 1]) + kp_pos * (ry - py) - drift_n
-            spd = np.hypot(vcmd_x, vcmd_y)
-            over = spd > max_speed
-            if np.any(over):
-                sc = max_speed / np.maximum(spd[over], 1e-9)
-                vcmd_x[over] *= sc
-                vcmd_y[over] *= sc
-            vx += alpha_lag * ((vcmd_x + drift_e) - vx)
-            vy += alpha_lag * ((vcmd_y + drift_n) - vy)
-            px += vx * dt
-            py += vy * dt
-            traj[:, k, 0] = px
-            traj[:, k, 1] = py
-        return traj
+    def _encounter(
+        self, bid: str, relative: np.ndarray, forecast: np.ndarray, radius: float,
+        starboard_bias: float, tau: float,
+    ) -> Optional[Tuple[Tuple[float, float], float]]:
+        """Choose a tangent from relative positions [2] and [H,2], with terminal CPA."""
+        x, y = relative
+        d = math.hypot(x, y)
+        distances = np.einsum("ij,ij->i", forecast, forecast)
+        k = int(distances.argmin())
+        dx, dy = forecast[k]
+        rx, ry = forecast[-1]
+        vx, vy = (forecast[-1] - forecast[-2]) / self.dt_m
+        extra = _cpa_time(rx, ry, vx, vy, self.terminal_cpa_s)
+        if (rx + vx * extra) ** 2 + (ry + vy * extra) ** 2 < distances[k]:
+            dx, dy = rx + vx * extra, ry + vy * extra
+            k = self.H - 1
+        else:
+            extra = 0.0
+        if math.hypot(dx, dy) > radius + 0.30 or (k == 0 and dx * x + dy * y > d * d):
+            self.sides.pop(bid, None)
+            return None
 
-    def _eval_batch(
-        self,
-        knots: np.ndarray,
-        p0: Tuple[float, float],
-        v0: Tuple[float, float],
-        ref_xy: np.ndarray,
-        ref_v: np.ndarray,
-        drift_e: float,
-        drift_n: float,
-        kp_pos: float,
-        max_speed: float,
-        speed_tau_s: float,
-        peer_trajs: Sequence[np.ndarray],
-        intr_traj: Optional[np.ndarray],
-        intr_vel: Tuple[float, float],
-        buoys: Sequence[Dict[str, float]],
-        geofence: Optional[GeofenceManager],
-        hull_r: float,
-        intr_hull_r: float,
-        inter_safe_d: float,
-        intr_margin: float,
-        starboard_bias: float,
-    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Vectorized cost evaluation for B candidate knots [B, 4] -> (costs [B], trajs [B,H,2], clear_flags [B])."""
-        B = int(knots.shape[0])
-        trajs = self._rollout_batch(p0, v0, ref_xy, ref_v, drift_e, drift_n, knots, kp_pos, max_speed, speed_tau_s)
-        err = trajs - ref_xy[None, :, :]
-        costs = 0.70 * np.mean(err[:, :, 0] ** 2 + err[:, :, 1] ** 2, axis=1)
-        costs += 0.18 * np.sum(knots * knots, axis=1) + 0.12 * ((knots[:, 0] - knots[:, 2]) ** 2 + (knots[:, 1] - knots[:, 3]) ** 2)
-        is_clear = np.ones(B, dtype=bool)
-
-        # Intruder predictive clearance + terminal analytical CPA
-        if intr_traj is not None:
-            diff = trajs - intr_traj[None, :, :]
-            dists = np.hypot(diff[:, :, 0], diff[:, :, 1])  # [B, H]
-            safe_d = hull_r + intr_hull_r + max(0.55, intr_margin)
-            soft_d = safe_d + 1.25
-            min_d = np.min(dists, axis=1)
-            is_clear &= (min_d > soft_d + 0.35)
-            m_soft = np.maximum(0.0, soft_d - dists)
-            m_hard = np.maximum(0.0, safe_d - dists)
-            costs += 24.0 * np.sum(m_soft * m_soft, axis=1) + 650.0 * np.sum(m_hard * m_hard, axis=1)
-
-            iv_n = math.hypot(intr_vel[0], intr_vel[1])
-            if iv_n > 0.12:
-                sb_x, sb_y = intr_vel[1] / iv_n, -intr_vel[0] / iv_n
-                idx_min = np.argmin(dists, axis=1)
-                b_idx = np.arange(B)
-                side = diff[b_idx, idx_min, 0] * sb_x + diff[b_idx, idx_min, 1] * sb_y
-                near = min_d < (soft_d + 0.5)
-                costs += np.where(near & (side < 0.0), 0.65 * starboard_bias * (-side), 0.0)
-
-            # Analytical terminal CPA
-            v_end_x = (trajs[:, -1, 0] - trajs[:, -2, 0]) / self.dt_m
-            v_end_y = (trajs[:, -1, 1] - trajs[:, -2, 1]) / self.dt_m
-            rvx = v_end_x - intr_vel[0]
-            rvy = v_end_y - intr_vel[1]
-            rx0 = trajs[:, -1, 0] - float(intr_traj[-1, 0])
-            ry0 = trajs[:, -1, 1] - float(intr_traj[-1, 1])
-            rv2 = rvx * rvx + rvy * rvy
-            t_cpa = np.where(rv2 > 1e-6, np.clip(-(rx0 * rvx + ry0 * rvy) / np.maximum(rv2, 1e-6), 0.0, self.terminal_cpa_s), 0.0)
-            d_cpa = np.hypot(rx0 + rvx * t_cpa, ry0 + rvy * t_cpa)
-            is_clear &= (d_cpa > soft_d + 0.35)
-            costs += 18.0 * np.maximum(0.0, soft_d - d_cpa) ** 2 + 450.0 * np.maximum(0.0, safe_d - d_cpa) ** 2
-
-        # Peer USV clearance
-        peer_safe = max(inter_safe_d, 2.0 * hull_r + 0.35)
-        peer_soft = peer_safe + 0.45
-        for pt in peer_trajs:
-            diff = trajs - pt[None, :, :]
-            dists = np.hypot(diff[:, :, 0], diff[:, :, 1])
-            is_clear &= (np.min(dists, axis=1) > peer_soft + 0.15)
-            m_soft = np.maximum(0.0, peer_soft - dists)
-            m_hard = np.maximum(0.0, peer_safe - dists)
-            costs += 20.0 * np.sum(m_soft * m_soft, axis=1) + 650.0 * np.sum(m_hard * m_hard, axis=1)
-
-        # Static buoys
-        for b in buoys:
-            bx, by = float(b["x"]), float(b["y"])
-            safe_b = float(b["radius_m"]) + float(b["safety_buffer_m"]) + hull_r + 0.35
-            soft_b = safe_b + 0.80
-            dists = np.hypot(trajs[:, :, 0] - bx, trajs[:, :, 1] - by)
-            is_clear &= (np.min(dists, axis=1) > soft_b + 0.20)
-            m_soft = np.maximum(0.0, soft_b - dists)
-            m_hard = np.maximum(0.0, safe_b - dists)
-            costs += 18.0 * np.sum(m_soft * m_soft, axis=1) + 450.0 * np.sum(m_hard * m_hard, axis=1)
-
-        # Geofence safe-polygon barrier (fast vectorized half-space check for convex polygons, fallback exact)
-        if geofence is not None and geofence.enabled and len(geofence.safe_polygon) >= 3:
-            poly = geofence.safe_polygon
-            sub = trajs[:, (1, 4, 7, 10, 14), :]  # [B, 5, 2]
-            # Signed inward distance to every polygon edge (CCW or CW auto-oriented via centroid)
-            n_v = len(poly)
-            cx = sum(p[0] for p in poly) / n_v
-            cy = sum(p[1] for p in poly) / n_v
-            min_edge_d = np.full((B, 5), 1e9, dtype=np.float64)
-            for idx_e in range(n_v):
-                x1, y1 = poly[idx_e]
-                x2, y2 = poly[(idx_e + 1) % n_v]
-                ex_e, ey_e = x2 - x1, y2 - y1
-                elen = math.hypot(ex_e, ey_e)
-                if elen < 1e-9:
-                    continue
-                nx_e, ny_e = -ey_e / elen, ex_e / elen
-                # Orient normal strictly inward toward centroid
-                if (cx - x1) * nx_e + (cy - y1) * ny_e < 0.0:
-                    nx_e, ny_e = -nx_e, -ny_e
-                d_edge = (sub[:, :, 0] - x1) * nx_e + (sub[:, :, 1] - y1) * ny_e
-                min_edge_d = np.minimum(min_edge_d, d_edge)
-            # Require at least +0.28 m margin inside safe_polygon so hull outer edge stays strictly inside wall!
-            wall_pen = np.maximum(0.0, 0.28 - min_edge_d)
-            hard_pen = np.maximum(0.0, -min_edge_d)
-            is_clear &= np.all(min_edge_d > 0.15, axis=1)
-            costs += 38.0 * np.sum(wall_pen * wall_pen, axis=1) + 420.0 * np.sum(hard_pen * hard_pen, axis=1)
-
-        return costs, trajs, is_clear
+        # The signed transverse miss selects one tangent. Only commit inside
+        # the rollout, then hold the side until the contact opens or clears.
+        side = self.sides.get(bid)
+        if side is None:
+            miss = (x * dy - y * dx) / max(d, 1e-9)
+            side = 1.0 if miss >= -0.25 * starboard_bias else -1.0
+            if k < self.H - 1:
+                self.sides[bid] = side
+        # A turning contact quickly invalidates a terminal constant-velocity
+        # forecast. Fade that extrapolation over the measured response time.
+        weight = math.exp(-extra / tau) * (1.0 - extra / max(1e-9, self.terminal_cpa_s))
+        return _tangent(x, y, radius, side), weight
 
     def solve_fleet(
         self,
@@ -848,118 +711,117 @@ class V4CooperativeBSplineMPC:
         intr_margin: float,
         starboard_bias: float,
         avoid_intruder: bool,
+        drift_ff_gain: float = 0.50,
     ) -> Dict[str, np.ndarray]:
-        """Solve cooperative 2-knot B-spline offsets for all active formation boats (vectorized!)."""
-        H = self.H
-        intr_traj: Optional[np.ndarray] = None
-        intr_vel = (0.0, 0.0)
-        intr_hull_r = 0.38
-        if avoid_intruder and "usv3" in states and states["usv3"].connected:
-            ist = states["usv3"]
-            intr_hull_r = float(ist.hull_radius_m)
-            intr_vel = estimator.intr_vel
-            ts = np.arange(1, H + 1, dtype=np.float64) * self.dt_m
-            intr_traj = np.column_stack((ist.east_m + intr_vel[0] * ts, ist.north_m + intr_vel[1] * ts))
-
-        zero_k = np.zeros((1, 4), dtype=np.float64)
-        nom_trajs: Dict[str, np.ndarray] = {}
-        nom_costs: Dict[str, float] = {}
-        all_clear = True
-        for bid in boat_ids:
+        """Predict [boats,H,2] and project [boats,2,2] knots using the rollout Jacobian."""
+        response, basis, jac = _response(self.H, self.dt_m, kp_pos, speed_tau_s)
+        n = len(boat_ids)
+        inputs = np.empty((n, self.H + 2, 2))
+        knots = np.zeros((n, 2, 2))
+        drift = np.empty((n, 2))
+        hulls = []
+        for i, bid in enumerate(boat_ids):
             st = states[bid]
-            rxy, rv = ref_horizon[bid]
-            ve, vn = estimator.get_boat_vel(bid, st.vx_mps, st.vy_mps)
-            ce, cn = estimator.get_effective_drift(bid, float(rv[0, 0]), float(rv[0, 1]))
-            if bid not in self.knots:
-                self.knots[bid] = np.zeros(4, dtype=np.float64)
-            nom_trajs[bid] = self._rollout_batch(
-                (st.east_m, st.north_m), (ve, vn), rxy, rv, ce, cn, zero_k, kp_pos, max_speed, speed_tau_s
-            )[0]
-            self.last_plans[bid] = self._rollout_batch(
-                (st.east_m, st.north_m), (ve, vn), rxy, rv, ce, cn, self.knots[bid][None, :], kp_pos, max_speed, speed_tau_s
-            )[0]
+            hulls.append(st.hull_radius_m)
+            inputs[i, 0] = st.east_m, st.north_m
+            inputs[i, 1] = estimator.get_boat_vel(bid, st.vx_mps, st.vy_mps)
+            xy, velocity = ref_horizon[bid]
+            drift[i] = estimator.get_effective_drift(bid, *velocity[0])
+            inputs[i, 2:] = velocity + kp_pos * xy + (1.0 - drift_ff_gain) * drift[i]
+            if bid in self.knots:
+                knots[i] = self.knots[bid].reshape(2, 2)
+        nominal = _rollout(inputs, response, drift, kp_pos, max_speed)
+        knots *= 0.55
+        knots[np.abs(knots).max(axis=(1, 2)) < 0.01] = 0.0
+        plans = nominal.copy()
 
-        for bid in boat_ids:
-            st = states[bid]
-            rxy, rv = ref_horizon[bid]
-            ve, vn = estimator.get_boat_vel(bid, st.vx_mps, st.vy_mps)
-            ce, cn = estimator.get_effective_drift(bid, float(rv[0, 0]), float(rv[0, 1]))
-            peers = [nom_trajs[o] for o in boat_ids if o != bid]
-            c0, _, clr0 = self._eval_batch(
-                zero_k, (st.east_m, st.north_m), (ve, vn), rxy, rv, ce, cn,
-                kp_pos, max_speed, speed_tau_s, peers, intr_traj, intr_vel, buoys, geofence,
-                float(st.hull_radius_m), intr_hull_r, inter_safe_d, intr_margin, starboard_bias,
-            )
-            nom_costs[bid] = float(c0[0])
-            if not bool(clr0[0]):
-                all_clear = False
+        def update_plan(i: int) -> None:
+            shifted = inputs[i:i + 1].copy()
+            shifted[0, 2:] += basis @ knots[i]
+            plans[i] = _rollout(shifted, response, drift[i:i + 1], kp_pos, max_speed)[0]
 
-        # Exact unconstrained optimality shortcut: zero overhead in open water!
-        if all_clear:
-            for bid in boat_ids:
-                self.knots[bid] = 0.55 * self.knots[bid]
-                if float(np.linalg.norm(self.knots[bid])) < 0.03:
-                    self.knots[bid][:] = 0.0
-                self.last_plans[bid] = nom_trajs[bid]
-            return {bid: self.knots[bid].copy() for bid in boat_ids}
+        if knots.any():
+            for i in np.flatnonzero(knots.any(axis=(1, 2))):
+                update_plan(i)
+        edges = _edges(tuple(geofence.safe_polygon)) if geofence and geofence.enabled else ()
+        intr = states.get("usv3") if avoid_intruder else None
+        contacts = []
+        if intr and intr.connected:
+            path = (intr.east_m, intr.north_m) + self._times * estimator.intr_vel
+            preview = self.H * self.dt_m + self.terminal_cpa_s
+            intr_speed = math.hypot(*estimator.intr_vel)
+            for i, bid in enumerate(boat_ids):
+                radius = hulls[i] + intr.hull_radius_m + intr_margin + _PLAN_RESERVE_M
+                # Lag is a convex combination of current and commanded velocity.
+                # Skip a distant contact only if even maximal closure cannot reach it.
+                speed = max(math.hypot(*inputs[i, 1]), max_speed + math.hypot(*drift[i]))
+                relative = inputs[i, 0] - (intr.east_m, intr.north_m)
+                if math.hypot(*relative) > radius + 0.30 + preview * (speed + intr_speed):
+                    self.sides.pop(bid, None)
+                    continue
+                contact = self._encounter(bid, relative, nominal[i] - path, radius, starboard_bias, speed_tau_s)
+                if contact is not None:
+                    normal, weight = contact
+                    contacts.append((i, normal, radius, weight))
+        else:
+            self.sides.clear()
 
-        # Gauss-Seidel cooperative optimization (2 sweeps, descending nominal risk cost)
-        ordered = sorted(boat_ids, key=lambda b: -nom_costs[b])
-        bounds_lo = np.array([self.kx_lo, self.ky_lo, self.kx_lo, self.ky_lo], dtype=np.float64)
-        bounds_hi = np.array([self.kx_hi, self.ky_hi, self.kx_hi, self.ky_hi], dtype=np.float64)
-        fixed_seeds = np.array([
-            [0.0, 0.0, 0.0, 0.0],
-            [0.0, 1.45, 0.0, 0.90],
-            [0.0, -1.45, 0.0, -0.90],
-            [0.50, 1.35, 0.20, 0.70],
-            [0.50, -1.35, 0.20, -0.70],
-            [-0.55, 1.25, -0.25, 0.55],
-            [-0.55, -1.25, -0.25, -0.55],
-        ], dtype=np.float64)
-        eye4 = np.eye(4, dtype=np.float64)
+        # A scalar clearance deficit g has gradient J[k] outer n. Project
+        # in knot space with a smoothness prior coupling near and far offsets.
+        def push(i: int, k: int, nx: float, ny: float, gap: float) -> None:
+            nonlocal changed
+            if gap <= 0.0:
+                return
+            changed = True
+            a, b = jac[k]
+            u, v = a + 0.65 * b, b + 0.65 * a
+            scale = gap / (a * u + b * v + 0.05)
+            knots[i, 0, 0] += scale * u * nx
+            knots[i, 0, 1] += scale * u * ny
+            knots[i, 1, 0] += scale * v * nx
+            knots[i, 1, 1] += scale * v * ny
+            np.clip(knots[i], self._lo, self._hi, out=knots[i])
+            update_plan(i)
 
-        for sweep in range(2):
-            for bid in ordered:
-                st = states[bid]
-                rxy, rv = ref_horizon[bid]
-                ve, vn = estimator.get_boat_vel(bid, st.vx_mps, st.vy_mps)
-                ce, cn = estimator.get_effective_drift(bid, float(rv[0, 0]), float(rv[0, 1]))
-                peers = [self.last_plans[o] for o in boat_ids if o != bid]
+        if edges:
+            normals, limits = _wall_arrays(edges)
+            wall_bounds = limits + np.asarray(hulls)[:, None] + 0.05
+        for _ in range(2):
+            changed = False
+            for i, normal, radius, weight in contacts:
+                gaps = (plans[i] - path) @ normal
+                k = int(gaps.argmin())
+                push(i, k, *normal, (radius - gaps[k]) * weight)
+            for i, j in combinations(range(n), 2):
+                delta = plans[i] - plans[j]
+                k = int(np.einsum("ij,ij->i", delta, delta).argmin())
+                x, y = delta[k]
+                d = max(1e-9, math.hypot(x, y))
+                gap = max(inter_safe_d, hulls[i] + hulls[j]) + 0.35 - d
+                if gap > 0:
+                    push(i, k, x / d, y / d, 0.5 * gap)
+                    push(j, k, -x / d, -y / d, 0.5 * gap)
+            for buoy in buoys:
+                delta = plans - (buoy["x"], buoy["y"])
+                for i, k in enumerate(np.einsum("ijk,ijk->ij", delta, delta).argmin(axis=1)):
+                    x, y = delta[i, k]
+                    d = max(1e-9, math.hypot(x, y))
+                    gap = hulls[i] + buoy["radius_m"] + buoy["safety_buffer_m"] + 0.55 - d
+                    push(i, k, x / d, y / d, gap)
+            if edges:
+                # Signed inward distances [boats,H,edges] for the whole fleet.
+                distances = plans @ normals
+                violations = wall_bounds - distances.min(axis=1)
+                for i, edge in zip(*np.nonzero(violations > 0.0)):
+                    nx, ny, _limit = edges[edge]
+                    k = int(distances[i, :, edge].argmin())
+                    push(i, k, nx, ny, violations[i, edge])
+            if not changed:
+                break
 
-                if sweep == 0:
-                    cands = np.vstack((self.knots[bid][None, :], fixed_seeds))
-                else:
-                    cands = np.vstack((self.knots[bid][None, :], zero_k))
-                cands = np.clip(cands, bounds_lo, bounds_hi)
-                costs, trajs, _ = self._eval_batch(
-                    cands, (st.east_m, st.north_m), (ve, vn), rxy, rv, ce, cn,
-                    kp_pos, max_speed, speed_tau_s, peers, intr_traj, intr_vel, buoys, geofence,
-                    float(st.hull_radius_m), intr_hull_r, inter_safe_d, intr_margin, starboard_bias,
-                )
-                idx = int(np.argmin(costs))
-                best_k = cands[idx].copy()
-                best_cost = float(costs[idx])
-                best_traj = trajs[idx]
-
-                # Vectorized 8-direction coordinate pattern search (2 scales = 2 vectorized calls!)
-                for step_sz in (0.48, 0.18):
-                    probes = np.vstack((best_k[None, :] + step_sz * eye4, best_k[None, :] - step_sz * eye4))
-                    probes = np.clip(probes, bounds_lo, bounds_hi)
-                    p_costs, p_trajs, _ = self._eval_batch(
-                        probes, (st.east_m, st.north_m), (ve, vn), rxy, rv, ce, cn,
-                        kp_pos, max_speed, speed_tau_s, peers, intr_traj, intr_vel, buoys, geofence,
-                        float(st.hull_radius_m), intr_hull_r, inter_safe_d, intr_margin, starboard_bias,
-                    )
-                    p_idx = int(np.argmin(p_costs))
-                    if float(p_costs[p_idx]) < best_cost:
-                        best_cost = float(p_costs[p_idx])
-                        best_k = probes[p_idx].copy()
-                        best_traj = p_trajs[p_idx]
-
-                self.knots[bid] = best_k
-                self.last_plans[bid] = best_traj
-
-        return {bid: self.knots[bid].copy() for bid in boat_ids}
+        self.knots = {bid: knots[i].ravel() for i, bid in enumerate(boat_ids)}
+        self.last_plans = dict(zip(boat_ids, plans))
+        return self.knots
 
 
 # ---------------------------------------------------------------------------
@@ -975,6 +837,7 @@ class V4OnlineFormationController:
         self.mpc = V4CooperativeBSplineMPC(horizon_steps=15, dt_macro=0.20, terminal_cpa_s=2.0)
         self.safety_filter = V4ExactKKTVelocitySafetyFilter(dt=self.dt_ctrl, j_max_mps3=6.50, d_cap_mps=0.75)
         self._tick_count: int = 0
+        self._macro_stride = max(1, round(self.mpc.dt_m / self.dt_ctrl))
         self._last_cmd_vel: Dict[str, Tuple[float, float]] = {}
         self._cached_knots: Dict[str, np.ndarray] = {}
         self.last_solve_ms: float = 0.0
@@ -997,7 +860,7 @@ class V4OnlineFormationController:
         healthy_boats: Sequence[str],
         states: Dict[str, BoatState],
         refs: Dict[str, Dict[str, float]],
-        sample_ref_fn: Any,
+        sample_ref_fn: Callable[[str, float], Dict[str, float]],
         duration_s: float,
         geofence: Optional[GeofenceManager],
         buoys: Sequence[Dict[str, float]],
@@ -1007,7 +870,7 @@ class V4OnlineFormationController:
         intr_margin: float,
         starboard_bias: float,
         avoid_intruder: bool,
-        drift_ff_gain: float = 0.72,
+        drift_ff_gain: float = 0.50,
     ) -> Dict[str, Tuple[float, float, float, float]]:
         """Execute all three v4 pillars synchronously for all healthy formation boats.
         Returns {bid: (vx_app, vy_app, ox_now, oy_now)}.
@@ -1018,25 +881,19 @@ class V4OnlineFormationController:
             self.last_solve_ms = 0.0
             return {}
 
-        # Pillar 1: 10 Hz pure-GPS drift & multi-vessel spatial-array shear update
+        # Pillar 1: control-rate pure-GPS drift & multi-vessel spatial-array shear update
         self.estimator.update(dt, active_ids, states, self._last_cmd_vel)
 
         # Pillar 2: 5 Hz dual-rate unified continuous 2-knot B-spline cooperative MPC
-        if self._tick_count % 2 == 0 or not all(b in self._cached_knots for b in active_ids):
+        if self._tick_count % self._macro_stride == 0 or self._cached_knots.keys() != set(active_ids):
             H = self.mpc.H
             dt_m = self.mpc.dt_m
             ref_horizon: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
+            times = [min(duration_s, sim_time_s + k * dt_m) for k in range(1, H + 1)]
             for bid in active_ids:
-                rxy = np.empty((H, 2), dtype=np.float64)
-                rv = np.empty((H, 2), dtype=np.float64)
-                for k in range(H):
-                    tk = min(duration_s, sim_time_s + (k + 1) * dt_m)
-                    rk = sample_ref_fn(bid, tk)
-                    rxy[k, 0] = float(rk["x"])
-                    rxy[k, 1] = float(rk["y"])
-                    rv[k, 0] = float(rk["vx"])
-                    rv[k, 1] = float(rk["vy"])
-                ref_horizon[bid] = (rxy, rv)
+                samples = (sample_ref_fn(bid, t) for t in times)
+                track = np.array([(r["x"], r["y"], r["vx"], r["vy"]) for r in samples], dtype=float)
+                ref_horizon[bid] = (track[:, :2], track[:, 2:])
             self._cached_knots = self.mpc.solve_fleet(
                 boat_ids=active_ids,
                 states=states,
@@ -1051,75 +908,45 @@ class V4OnlineFormationController:
                 intr_margin=intr_margin,
                 starboard_bias=starboard_bias,
                 avoid_intruder=avoid_intruder,
+                drift_ff_gain=drift_ff_gain,
             )
 
         self._tick_count += 1
 
-        # Compute raw velocity command (shear-equilibrium feedforward + B-spline slot offset & rate)
+        # Compute raw velocity command (drift feedforward + near B-spline knot)
         # followed by Pillar 3 exact-KKT 2D curvature-safe projection
         out: Dict[str, Tuple[float, float, float, float]] = {}
         any_intervened = False
-        w0_0, w0_1 = float(self.mpc.w0[0]), float(self.mpc.w0[2])
-        w1_0, w1_1 = float(self.mpc.w1[0]), float(self.mpc.w1[2])
-        dt_rate = 2.0 * self.mpc.dt_m
+        edges = _edges(tuple(geofence.safe_polygon)) if geofence and geofence.enabled else ()
         for bid in active_ids:
             st = states[bid]
             rf = refs[bid]
-            knot = self._cached_knots.get(bid, np.zeros(4, dtype=np.float64))
-            ox = w0_0 * float(knot[0]) + w1_0 * float(knot[2])
-            oy = w0_0 * float(knot[1]) + w1_0 * float(knot[3])
-            ox_next = w0_1 * float(knot[0]) + w1_1 * float(knot[2])
-            oy_next = w0_1 * float(knot[1]) + w1_1 * float(knot[3])
-            vox_ff = clamp((ox_next - ox) / dt_rate, -0.55, 0.55)
-            voy_ff = clamp((oy_next - oy) / dt_rate, -0.55, 0.55)
+            ox, oy = map(float, self._cached_knots[bid][:2])
+            ce, cn = self.estimator.get_effective_drift(bid, rf["vx"], rf["vy"])
+            vx_raw, vy_raw = _sat_norm2(
+                rf["vx"] + kp_pos * (rf["x"] + ox - st.east_m) - drift_ff_gain * ce,
+                rf["vy"] + kp_pos * (rf["y"] + oy - st.north_m) - drift_ff_gain * cn,
+                max_speed,
+            )
 
-            ex = (float(rf["x"]) + ox) - st.east_m
-            ey = (float(rf["y"]) + oy) - st.north_m
-            ce, cn = self.estimator.get_effective_drift(bid, float(rf["vx"]), float(rf["vy"]))
-            kp_eff = kp_pos * (1.28 if math.hypot(ox, oy) > 0.12 else 1.0)
-            vx_raw = float(rf["vx"]) + vox_ff + kp_eff * ex - drift_ff_gain * ce
-            vy_raw = float(rf["vy"]) + voy_ff + kp_eff * ey - drift_ff_gain * cn
-            spd_raw = math.hypot(vx_raw, vy_raw)
-            if spd_raw > max_speed and spd_raw > 1e-9:
-                sc = max_speed / spd_raw
-                vx_raw *= sc
-                vy_raw *= sc
-
-            # Assemble close-quarters linear safety barriers for Pillar 3 (radial + lateral-passing)
             barriers: List[Tuple[float, float, float]] = []
             if avoid_intruder and "usv3" in states and states["usv3"].connected and bid != "usv3":
                 ist = states["usv3"]
                 rx = st.east_m - ist.east_m
                 ry = st.north_m - ist.north_m
                 d = math.hypot(rx, ry)
-                safe_r = float(st.hull_radius_m) + float(ist.hull_radius_m) + intr_margin
-                if 1e-3 < d < safe_r + 1.45:
-                    ux, uy = rx / d, ry / d
-                    ivx, ivy = self.estimator.intr_vel
-                    closing = -((st.vx_mps - ivx) * ux + (st.vy_mps - ivy) * uy)
-                    if closing > -0.15 or d < safe_r + 0.65:
-                        # Combine radial separation + lateral passing normal (avoids head-on dead-lock!)
-                        iv_n = math.hypot(ivx, ivy)
-                        if iv_n > 0.15:
-                            px, py = -ivy / iv_n, ivx / iv_n
-                        else:
-                            px, py = -uy, ux
-                        side_dot = rx * px + ry * py
-                        if abs(side_dot) > 0.25:
-                            if side_dot < 0.0:
-                                px, py = -px, -py
-                        elif py > 0.0:
-                            px, py = -px, -py
-                        # Blended outward+lateral unit normal
-                        bx_n = 0.68 * ux + 0.73 * px
-                        by_n = 0.68 * uy + 0.73 * py
-                        bn = math.hypot(bx_n, by_n)
-                        bx_n, by_n = bx_n / bn, by_n / bn
-                        prox = clamp((safe_r + 1.35 - d) / 1.35, 0.0, 1.0)
-                        vmin_out = max(0.0, bx_n * ivx + by_n * ivy) + 0.35 + 0.85 * prox
-                        barriers.append((bx_n, by_n, vmin_out))
-                        if d < safe_r + 0.55:
-                            barriers.append((ux, uy, (ux * ivx + uy * ivy) + 0.95 * max(0.0, (safe_r + 0.35) - d)))
+                safe_r = st.hull_radius_m + ist.hull_radius_m + intr_margin + _BARRIER_RESERVE_M
+                ivx, ivy = self.estimator.intr_vel
+                vx, vy = vx_raw - ivx, vy_raw - ivy
+                t = _cpa_time(rx, ry, vx, vy, 2.5)
+                if d > 1e-6 and math.hypot(rx + vx * t, ry + vy * t) < safe_r:
+                    side = self.mpc.sides.get(bid, math.copysign(1.0, rx * vy - ry * vx))
+                    nx, ny = _tangent(rx, ry, safe_r, side)
+                    barriers.append((nx, ny, nx * ivx + ny * ivy + max(0.0, safe_r - d)))
+            for nx, ny, b in edges:
+                remaining = nx * st.east_m + ny * st.north_m - b
+                if remaining < 0.90:
+                    barriers.append((nx, ny, 1.05 * (st.hull_radius_m + 0.05 - remaining)))
 
             for oid in active_ids:
                 if oid == bid:

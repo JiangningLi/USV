@@ -7,9 +7,14 @@ Runs identically in the 6-DOF Fossen + Gerstner wave simulator across S1/S2/S3 i
 
 from __future__ import annotations
 
+import argparse
 import copy
 import os
+import random
 import sys
+import time
+from typing import Any, Dict, Optional
+
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -30,7 +35,15 @@ CASES = [
 ]
 
 
-def run_case(cfg, rel_csv, sea_preset, cur_e, cur_n, controller_mode):
+def run_case(
+    cfg: Dict[str, Any], rel_csv: str, sea_preset: Optional[str], cur_e: float,
+    cur_n: float, controller_mode: str,
+) -> Dict[str, Any]:
+    """Run one online encounter with a fixed 20 Hz plant and 10 or 20 Hz commands."""
+    hz = float(cfg["controller"]["control_hz"])
+    if hz not in (10, 20):
+        raise ValueError("benchmark control_hz must be 10 or 20")
+    dt = 1.0 / hz
     mission = MissionManager(float(cfg["origin"]["lat"]), float(cfg["origin"]["lon"]))
     mission.load_waypoints_csv_file(os.path.join(ROOT, rel_csv), mode="auto")
     mission.update_transform({"tracking_mode": "online_avoid"})
@@ -58,15 +71,20 @@ def run_case(cfg, rel_csv, sea_preset, cur_e, cur_n, controller_mode):
     ok, reason = ctrl.start_mission(auto_record=False)
     assert ok, reason
 
-    solve_ms = []
-    max_steps = int(mission.duration_s / 0.1) + 12
+    solve_ms, loop_ms = [], []
+    max_steps = int(mission.duration_s / dt) + 12
     for _ in range(max_steps):
         if ctrl.state != "RUNNING":
             break
-        ctrl.step_sync(0.1)
-        solve_ms.append(float(ctrl.v4_engine.last_solve_ms))
-        fleet.step_once(0.05)
-        fleet.step_once(0.05)
+        start = time.perf_counter()
+        ctrl.step_sync(dt)
+        elapsed = (time.perf_counter() - start) * 1000
+        # The terminal HOLD dispatch does not invoke the online solver.
+        if ctrl.state == "RUNNING":
+            loop_ms.append(elapsed)
+            solve_ms.append(float(ctrl.v4_engine.last_solve_ms))
+        for _ in range(int(20 / hz)):
+            fleet.step_once(0.05)
 
     m = ctrl.metrics
     return {
@@ -76,23 +94,33 @@ def run_case(cfg, rel_csv, sea_preset, cur_e, cur_n, controller_mode):
         "min_obs": float(m["run_min_obstacle_clearance_m"]),
         "min_wall": float(m["run_min_wall_clearance_m"]),
         "viol": int(ctrl.v4_engine.safety_filter.curvature_violations),
+        "loop_p50_ms": float(np.median(loop_ms)) if loop_ms else 0.0,
+        "loop_p95_ms": float(np.percentile(loop_ms, 95)) if loop_ms else 0.0,
         "p50_ms": float(np.median(solve_ms)) if solve_ms else 0.0,
         "p95_ms": float(np.percentile(solve_ms, 95)) if solve_ms else 0.0,
     }
 
 
-def main():
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seed", type=int, default=1218, help="replay identical GPS noise for both modes")
+    parser.add_argument("--control-hz", type=int, choices=(10, 20), default=10)
+    args = parser.parse_args()
     cfg = load_config(os.path.join(ROOT, "config.yaml"))
-    print(f"{'Scenario':<19} | {'Mode':<10} | {'State':<9} | {'RMSE(m)':>7} | {'MinPeer':>7} | {'MinObs':>7} | {'MinWall':>7} | {'Viol':>4} | {'P50/P95 ms':>11}")
-    print("-" * 102)
+    cfg["controller"]["control_hz"] = args.control_hz
+    print(f"Seed {args.seed} | Control {args.control_hz} Hz | Physics 20 Hz | Latencies P50/P95 in ms")
+    print("Scenario          | Mode      | State     |  RMSE | MinPeer | MinObs | MinWall | Viol |  v4 solve   |  step_sync")
+    print("-" * 113)
     for name, rel_csv, sea, ce, cn in CASES:
         for mode in ("classic", "v4_online"):
+            random.seed(args.seed)
             r = run_case(cfg, rel_csv, sea, ce, cn, mode)
-            obs_s = f"{r['min_obs']:.2f}" if r["min_obs"] < 100 else "   --"
+            obs = f"{r['min_obs']:.3f}" if r["min_obs"] < 100 else "--"
+            solve = f"{r['p50_ms']:.3f}/{r['p95_ms']:.3f}" if mode == "v4_online" else "--"
             print(
-                f"{name:<19} | {mode:<10} | {r['state']:<9} | {r['rmse']:7.3f} | "
-                f"{r['min_peer']:7.2f} | {obs_s:>7} | {r['min_wall']:7.2f} | {r['viol']:4d} | "
-                f"{r['p50_ms']:4.2f}/{r['p95_ms']:5.2f}"
+                f"{name:<17} | {mode:<9} | {r['state']:<9} | {r['rmse']:5.3f} | "
+                f"{r['min_peer']:7.3f} | {obs:>6} | {r['min_wall']:7.3f} | {r['viol']:4d} | "
+                f"{solve:>11} | {r['loop_p50_ms']:.3f}/{r['loop_p95_ms']:.3f}"
             )
 
 

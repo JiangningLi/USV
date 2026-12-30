@@ -24,7 +24,7 @@ class FormationRecorder:
         self._meta_path: Optional[str] = None
         self._sample_count: int = 0
         self._start_wall: float = 0.0
-        self._last_write_wall: float = 0.0
+        self._last_sample_s: Optional[float] = None
         self.min_period_s: float = 0.1  # 最高 10 Hz 记录
 
     @property
@@ -114,7 +114,7 @@ class FormationRecorder:
             self._fp, self._writer = fp, writer
             self._sample_count = 0
             self._start_wall = time.time()
-            self._last_write_wall = 0.0
+            self._last_sample_s = None
             return name
 
     def record_tick(
@@ -124,14 +124,21 @@ class FormationRecorder:
         states: Dict[str, BoatState],
         refs: Dict[str, Dict[str, float]],
         metrics: Dict[str, Any],
+        *,
+        use_sim_time: bool = False,
     ) -> None:
         now = time.time()
+        # A fixed-step replay may finish in less than a wall-clock second.
+        # Downsample by mission time there, preserving the real CSV timestamp.
+        sample_s = sim_time_s if use_sim_time else now
         with self._lock:
             if self._fp is None or self._writer is None:
                 return
-            if now - self._last_write_wall < self.min_period_s:
-                return
-            self._last_write_wall = now
+            if self._last_sample_s is not None:
+                elapsed = sample_s - self._last_sample_s
+                if 0.0 <= elapsed < self.min_period_s - 1e-9:
+                    return
+            self._last_sample_s = sample_s
             row: List[Any] = [round(now, 3), round(sim_time_s, 3), ctrl_state]
             per_err = metrics.get("per_boat_err_m", {})
             for bid in self.BOAT_IDS:
