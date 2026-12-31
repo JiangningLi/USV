@@ -13,11 +13,12 @@ from collections import deque
 from functools import lru_cache
 from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 
-from core.fleet_link import BaseFleetLink, BoatState
+from core.fleet_link import BaseFleetLink, BoatState, SimFleetLink
 from core.geo import clamp, rotate_2d, wrap_angle_deg
 from core.geofence import GeofenceManager, polygon_centroid
 from core.mission_loader import MissionManager
 from core.route_planner import check_routes
+from core.v6_online import END_X, IDS, NOMINAL, OUTER, SCENARIOS, START_X, Limits, V6OnlineController, geometry
 from core.v4_online_controller import V4OnlineFormationController
 
 
@@ -39,8 +40,14 @@ class FormationController:
         c = cfg.get("controller", {})
         self.control_hz = float(c.get("control_hz", 10.0))
         self.controller_mode: str = str(c.get("controller_mode", "classic"))
-        if self.controller_mode not in ("classic", "v4_a1_drift", "v4_online"):
+        if self.controller_mode not in ("classic", "v4_a1_drift", "v4_online", "v6_online"):
             self.controller_mode = "classic"
+        bounds = dict(c.get("v6", {}))
+        if self.controller_mode == "v6_online":
+            bounds.setdefault("peer_m", c.get("inter_usv_safe_dist_m", 1.05))
+            bounds.setdefault("intruder_margin_m", c.get("intruder_safe_margin_m", 0.48))
+        self.v6_engine = V6OnlineController(Limits(**bounds))
+        self._v6_revision = mission.revision
         speed_tau = float(cfg.get("sim", {}).get("speed_tau_s", 0.45))
         self.v4_engine = V4OnlineFormationController(speed_tau_s=speed_tau, control_hz=self.control_hz)
         self.v4_engine.estimator.enable_shear = (self.controller_mode != "v4_a1_drift")
@@ -136,6 +143,7 @@ class FormationController:
             "protocol_audit": {},
             "controller_mode": self.controller_mode,
             "v4_online": self.v4_engine.get_telemetry(),
+            "v6_online": {},
             "staging_ready": False,
             "staging_max_err_m": 0.0,
             "geofence_ok": True,
@@ -221,16 +229,22 @@ class FormationController:
                     and any(k in values and values[k] != getattr(self, k)
                             for k in ("max_speed_mps", "inter_usv_safe_dist_m"))):
                 raise ValueError("请停止分船任务后再调整限速或安全间距")
+            new_mode = str(updates.get("controller_mode", self.controller_mode))
+            if (new_mode != self.controller_mode and "v6_online" in (new_mode, self.controller_mode)
+                    and self.state not in ("IDLE", "COMPLETED")):
+                raise ValueError("请停止任务后切换 v6 控制器")
             for k, value in values.items():
                 setattr(self, k, value)
             if "fault_policy" in updates and str(updates["fault_policy"]) in ("fleet_hold", "single_hold_degrade"):
                 self.fault_policy = str(updates["fault_policy"])
-            if "controller_mode" in updates and str(updates["controller_mode"]) in ("classic", "v4_a1_drift", "v4_online"):
-                new_mode = str(updates["controller_mode"])
-                if new_mode != self.controller_mode:
-                    self.controller_mode = new_mode
-                    self.v4_engine.reset()
-                    self.v4_engine.estimator.enable_shear = (new_mode != "v4_a1_drift")
+            if new_mode in ("classic", "v4_a1_drift", "v4_online", "v6_online") and new_mode != self.controller_mode:
+                if isinstance(self.fleet, SimFleetLink) and "v6_online" in (new_mode, self.controller_mode):
+                    self.fleet.set_controller_profile(new_mode)
+                self.controller_mode = new_mode
+                self.v6_engine.reset()
+                self.metrics.update(controller_mode=new_mode, v6_online={})
+                self.v4_engine.reset()
+                self.v4_engine.estimator.enable_shear = (new_mode != "v4_a1_drift")
             self._log_event(
                 "info",
                 f"控制/容错参数已在线更新 (ctrl={self.controller_mode}, policy={self.fault_policy}, kp={self.kp_pos:.2f})",
@@ -243,6 +257,8 @@ class FormationController:
     def reconfigure_formation(
         self, shape: str, radius_scale: float = 1.0, transition_s: float = 4.0
     ) -> Tuple[bool, Dict[str, Any], str]:
+        if self.controller_mode == "v6_online":
+            return False, {}, "v6 由在线调节器控制队形"
         allowed = ("nominal", "triangle", "line_astern", "line_abreast", "wedge")
         if shape not in allowed:
             return False, {}, f"不支持的动态队形: {shape}"
@@ -284,7 +300,7 @@ class FormationController:
                 (raw_ref["x"] - center_ref["x"]) * radius_scale,
                 (raw_ref["y"] - center_ref["y"]) * radius_scale,
             )
-        r = 3.0 * self.mission.transform.radius_scale * radius_scale
+        r = self.mission.nominal_edge_length_m / math.sqrt(3) * self.mission.transform.radius_scale * radius_scale
         if len(self.mission.active_boats) == 2:
             b0, b1 = self.mission.active_boats[0], self.mission.active_boats[1]
             sp = max(1.8, self.mission.nominal_edge_length_m * self.mission.transform.radius_scale * radius_scale)
@@ -319,12 +335,18 @@ class FormationController:
     def _apply_morph_refs(self, raw_refs: Dict[str, Dict[str, float]], t_s: float) -> Dict[str, Dict[str, float]]:
         if (
             self.mission.mission_mode != "formation"
-            or (self.morph_target_shape == "nominal" and self.morph_prev_shape == "nominal" and abs(self.morph_target_radius - 1.0) < 1e-3)
+            or (self.morph_target_shape == "nominal" and self.morph_prev_shape == "nominal" and abs(self.morph_target_radius - 1.0) < 1e-3 and abs(self.morph_prev_radius - 1.0) < 1e-3)
         ):
             return raw_refs
         center = self.mission.sample_center(t_s)
         prog = clamp((t_s - self.morph_start_sim_t) / max(0.5, self.morph_duration_s), 0.0, 1.0)
         alpha = 0.5 - 0.5 * math.cos(math.pi * prog)
+        alpha_dot = 0.5 * math.pi * math.sin(math.pi * prog) / self.morph_duration_s
+        # Rigid offsets rotate with the centre tangent. Nominal offsets already
+        # carry the individual track derivative, including any planned rotation.
+        ta, tb = max(0., t_s-0.01), min(self.mission.duration_s, t_s+0.01)
+        dyaw = self.mission.sample_center(tb)["yaw"] - self.mission.sample_center(ta)["yaw"]
+        omega = math.remainder(dyaw, math.tau) / max(tb-ta, 1e-6)
         morphed: Dict[str, Dict[str, float]] = {}
         for bid, rf in raw_refs.items():
             o0x, o0y = self._shape_offset_enu(
@@ -335,14 +357,22 @@ class FormationController:
             )
             ox = o0x + (o1x - o0x) * alpha
             oy = o0y + (o1y - o0y) * alpha
+            def velocity(shape: str, scale: float, x: float, y: float) -> Tuple[float, float]:
+                if shape == "nominal":
+                    return (rf["vx"]-center["vx"])*scale, (rf["vy"]-center["vy"])*scale
+                return -omega*y, omega*x
+            v0 = velocity(self.morph_prev_shape, self.morph_prev_radius, o0x, o0y)
+            v1 = velocity(self.morph_target_shape, self.morph_target_radius, o1x, o1y)
+            vx = center["vx"] + (1-alpha)*v0[0] + alpha*v1[0] + alpha_dot*(o1x-o0x)
+            vy = center["vy"] + (1-alpha)*v0[1] + alpha*v1[1] + alpha_dot*(o1y-o0y)
             morphed[bid] = {
                 "t": t_s,
                 "x": center["x"] + ox,
                 "y": center["y"] + oy,
-                "vx": center["vx"],
-                "vy": center["vy"],
-                "yaw": center["yaw"],
-                "speed": center["speed"],
+                "vx": vx,
+                "vy": vy,
+                "yaw": math.atan2(vy, vx) if vx or vy else center["yaw"],
+                "speed": math.hypot(vx, vy),
             }
         return morphed
 
@@ -363,18 +393,33 @@ class FormationController:
 
     def validate_plan(self, fresh=False):
         gf = self.geofence
-        key = (self.mission.revision, gf.enabled, tuple(gf.safe_polygon))
+        key = (self.mission.revision, gf.enabled, tuple(gf.safe_polygon), self.controller_mode)
         routes = self.mission.mission_mode == "routes"
+        if self.controller_mode == "v6_online":
+            key += (tuple(gf.raw_polygon), gf.margin_m, bool(self.mission.buoys))
         if routes:
             states = self.fleet.get_states()
             key += (self.max_speed_mps, self.inter_usv_safe_dist_m, self.inter_usv_repulse_dist_m,
                     tuple(gf.raw_polygon), tuple(tuple(sorted(b.items())) for b in self.mission.buoys),
                     tuple((bid, s.hull_radius_m) for bid, s in states.items()))
         if fresh or key != self._validation_key:
-            pts = self.mission.get_transformed_envelope_points()
+            if self.controller_mode == "v6_online":
+                # Formation planning never samples the traffic execution track.
+                pts = [(p["x"], p["y"]) for track in self.mission.boat_tracks.values() for p in track]
+            else:
+                pts = self.mission.get_transformed_envelope_points()
             val = gf.validate_points(pts)
             if not pts or any(not self.mission.boat_tracks.get(b) for b in self.mission.active_boats):
                 val["valid"] = False
+            if self.controller_mode == "v6_online":
+                tf = self.mission.transform
+                if (self.mission.mission_name not in SCENARIOS or tuple(self.mission.active_boats) != IDS
+                        or self.mission.buoys or not gf.enabled or set(gf.raw_polygon) != set(OUTER)
+                        or gf.margin_m != 0.5 or tf.length_scale != 1. or tf.radius_scale != 1.
+                        or tf.rotation_deg or tf.offset_e_m or tf.offset_n_m or tf.time_scale != 1.
+                        or tf.t_start_s or self.mission.duration_s != self.mission.raw_duration_s
+                        or bool(self.mission.intruder_track) != (self.mission.mission_name != "v6_nominal")):
+                    val["valid"] = False
             if routes:
                 val["routes"] = self.route_check(self.mission.boat_tracks, states=states)
                 val["valid"] = val["valid"] and val["routes"]["valid"]
@@ -595,6 +640,8 @@ class FormationController:
             self.sim_time_s = 0.0
             self.degraded_boats.clear()
             self._reset_morph()
+            self.v6_engine.reset()
+            self._v6_revision = self.mission.revision
             self.auto_start_after_staging = bool(auto_start)
             self.state = "STAGING"
             self._run_min_inter_usv_m = 999.0
@@ -639,6 +686,16 @@ class FormationController:
                 if any(math.hypot(states[b].east_m - p["x"], states[b].north_m - p["y"]) > self.staging_tol_m
                        for b, p in self._start_slots().items()):
                     return False, "已有船只偏离起点，请重新集结"
+            if self.controller_mode == "v6_online" and resume and self.paused_from == "RUNNING":
+                states = self.fleet.get_states()
+                m = self.v6_engine.motion
+                offsets = geometry(m.theta, self.v6_engine.limits.variant)[0]
+                if any(math.hypot(states[b].east_m-m.x-x, states[b].north_m-m.y-y) > self.v6_engine.limits.E
+                       or abs(states[b].yaw_rad) > 1.25 for b, (x, y) in zip(IDS, offsets)):
+                    return False, "v6 暂停后已偏离跟踪范围，请停止并重新集结"
+            if self.controller_mode == "v6_online" and not resume:
+                if not self.v6_engine.captured(self.fleet.get_states(), self._start_slots()):
+                    return False, "v6 起点捕获失败，请检查槽位、船速、航向和遥测时效"
             if (auto_record and self.recorder and not self.recorder.is_recording
                     and not (resume and self.paused_from in ("STAGING", "RETURNING"))):
                 try:
@@ -658,6 +715,8 @@ class FormationController:
                 self.degraded_boats.clear()
                 self._reset_morph()
                 self.v4_engine.reset()
+                self.v6_engine.reset()
+                self._v6_revision = self.mission.revision
                 self._run_min_inter_usv_m = 999.0
                 self._run_min_obstacle_clearance_m = 999.0
                 self._run_min_wall_clearance_m = 999.0
@@ -666,7 +725,7 @@ class FormationController:
                 self._low_bat_s.clear()
                 self._run_err_count = 0
                 self.clear_trails()
-                if self.fleet.is_sim() and self.state != "STAGED" and self.mission.intruder_track:
+                if self.controller_mode != "v6_online" and self.fleet.is_sim() and self.state != "STAGED" and self.mission.intruder_track:
                     p0 = self.mission.intruder_track[0]
                     self.fleet.sim_teleport({"usv3": (p0["x"], p0["y"], p0["yaw"])})
             self.state = "RUNNING"
@@ -690,6 +749,8 @@ class FormationController:
             if self.state not in ("RUNNING", "STAGING", "RETURNING"):
                 return False, "当前没有可暂停的航行"
             self.paused_from = self.state
+            self.v6_engine.recovery_since = None
+            self.v6_engine.previous_courses.clear()
             self.state = "PAUSED_BY_RC" if by_rc else "PAUSED"
             self.auto_start_after_staging = False
             self._hold(self.dock_slots or self.participants())
@@ -704,6 +765,8 @@ class FormationController:
             self.degraded_boats.clear()
             self._reset_morph()
             self.v4_engine.reset()
+            self.v6_engine.reset()
+            self.metrics["v6_online"] = {}
             self.auto_start_after_staging = False
             self._hold(self.dock_slots or self.participants())
             self.paused_from = ""
@@ -718,6 +781,9 @@ class FormationController:
 
     def emergency_hold(self, reason: str = "上位机一键急停") -> Tuple[bool, str]:
         with self._lock:
+            if self.controller_mode == "v6_online":
+                self.v6_engine.telemetry["status"] = "ABORTED"
+                self.metrics["v6_online"] = dict(self.v6_engine.telemetry)
             self.state = "EMERGENCY_HOLD"
             self.auto_start_after_staging = False
             self.dock_slots.clear()
@@ -876,7 +942,7 @@ class FormationController:
                 # 处理失联/低电分级容错策略
                 if fault_boats:
                     f_str = ", ".join(f"{b}:{r}" for b, r in fault_boats)
-                    if (self.mission.mission_mode != "routes" and self.state == "RUNNING" and self.fault_policy == "single_hold_degrade"
+                    if (self.controller_mode != "v6_online" and self.mission.mission_mode != "routes" and self.state == "RUNNING" and self.fault_policy == "single_hold_degrade"
                             and set(active_boats) - self.degraded_boats - {b for b, _ in fault_boats}):
                         for fb, fr in fault_boats:
                             self.degraded_boats.add(fb)
@@ -914,13 +980,24 @@ class FormationController:
                 max_err = max(errors.values())
                 self.metrics["staging_max_err_m"] = round(max_err, 2)
                 self.metrics["staging_ready"] = max_err <= self.staging_tol_m
+                v6 = self.controller_mode == "v6_online"
+                if v6:
+                    if self.mission.revision != self._v6_revision or not self.validate_plan()["valid"]:
+                        self.emergency_hold("v6 集结计划已改变")
+                        return
+                    self.metrics["staging_ready"] = self.v6_engine.captured(states, refs)
                 if not self.metrics["staging_ready"]:
                     for bid, ref in refs.items():
                         st = states[bid]
                         err = errors[bid]
                         # 集结到位迟滞：进入 <=0.35m 后下发 speed=0.0（船端转零速停桨，不再绕起点打转），
                         # 仅当被风吹偏 >0.50m 时重新逼近起点。
-                        if bid in self._staging_arrived:
+                        if v6:
+                            if err <= min(self.v6_engine.limits.E, 0.20):
+                                self._staging_arrived.add(bid)
+                            else:
+                                self._staging_arrived.discard(bid)
+                        elif bid in self._staging_arrived:
                             if err > 0.50:
                                 self._staging_arrived.discard(bid)
                         elif err <= 0.35:
@@ -994,7 +1071,9 @@ class FormationController:
                 self.last_step_wall = now
                 self.sim_time_s += step_dt
 
-                if self.sim_time_s >= self.mission.duration_s:
+                if self.controller_mode == "v6_online":
+                    refs = self._run_v6(states, step_dt)
+                elif self.sim_time_s >= self.mission.duration_s:
                     self.sim_time_s = self.mission.duration_s
                     self.state = "COMPLETED"
                     self._hold(self.participants())
@@ -1126,8 +1205,33 @@ class FormationController:
             if self.recorder and self.recorder.is_recording:
                 self.recorder.record_tick(
                     self.sim_time_s, self.state, states, refs, self.metrics,
-                    use_sim_time=use_fixed_dt and self.state == "RUNNING",
+                    use_sim_time=use_fixed_dt and (self.state == "RUNNING" or self.controller_mode == "v6_online"),
                 )
+                if self.controller_mode == "v6_online" and self.state in ("COMPLETED", "TIMEOUT", "UNRECOVERED", "ABORTED"):
+                    self.recorder.stop()
+
+    def _run_v6(self, states: Dict[str, BoatState], dt: float) -> Dict[str, Dict[str, float]]:
+        if self.mission.revision != self._v6_revision or not self.validate_plan()["valid"]:
+            self.emergency_hold("v6 任务或围栏已改变")
+            return {}
+        observed = {b: states[b] for b in self.participants()}
+        decision = self.v6_engine.step(observed, self.sim_time_s, dt, self.mission.duration_s+8.,
+                                       self.max_speed_mps)
+        self.metrics["v6_online"] = dict(self.v6_engine.telemetry)
+        if decision.status != "RUNNING":
+            self.state = decision.status
+            self._hold(observed)
+            self._log_event("info" if self.state == "COMPLETED" else "error", f"v6 {self.state} · HOLD")
+            return decision.refs
+        for bid, (vx, vy) in decision.commands.items():
+            self._dispatch_velocity_target(bid, states[bid], decision.refs[bid], vx, vy,
+                                           max_speed=min(self.max_speed_mps, 1.15), allow_ahead_blend=False)
+        # Separate boat-2 driver. Its reference never enters the governor.
+        if "usv3" in observed:
+            ref = self.mission.sample_intruder(self.sim_time_s)
+            if ref:
+                self._drive_intruder(observed["usv3"], ref)
+        return decision.refs
 
     def _drive_intruder(
         self,
@@ -1147,6 +1251,16 @@ class FormationController:
             vx *= sc
             vy *= sc
             spd = max_spd
+        if self.controller_mode == "v6_online" or self.mission.mission_name in SCENARIOS:
+            # Stop waiting segments at the present pose. Never chase a waypoint
+            # behind the bow after braking or overshooting the final sample.
+            if intr_ref["speed"] < 0.01 or vx*intr_ref["vx"]+vy*intr_ref["vy"] <= 0:
+                vx = vy = 0.
+            elif spd < 0.2:
+                vx, vy = vx*0.2/spd, vy*0.2/spd
+            self._dispatch_velocity_target("usv3", st3, intr_ref, vx, vy, min(self.max_speed_mps, 1.15),
+                                           allow_ahead_blend=False)
+            return
         look_t = self.lookahead_s
         if intr_ahead is not None:
             tx = 0.55 * (st3.east_m + vx * look_t) + 0.45 * intr_ahead["x"]
@@ -1215,21 +1329,29 @@ class FormationController:
                 target_e = st.east_m + (vx / spd) * 0.75
                 target_n = st.north_m + (vy / spd) * 0.75
 
-        if self.geofence.enabled and len(self.geofence.safe_polygon) >= 3:
-            ok_t, dist_t = self.geofence.check_point(target_e, target_n, use_safe=True)
-            ok_cur, _ = self.geofence.check_point(st.east_m, st.north_m, use_safe=False)
-            if (not ok_t) and (self.state != "STAGING" or ok_cur):
-                cx, cy = polygon_centroid(self.geofence.safe_polygon)
-                pull_x = cx - st.east_m
-                pull_y = cy - st.north_m
-                pn = max(1e-3, math.hypot(pull_x, pull_y))
-                blend = clamp((-dist_t) / 2.5, 0.3, 1.0)
-                target_e = target_e * (1.0 - blend) + (st.east_m + pull_x / pn * 2.0) * blend
-                target_n = target_n * (1.0 - blend) + (st.north_m + pull_y / pn * 2.0) * blend
-                spd = min(spd, max_speed * 0.75)
+        forward = self.controller_mode == "v6_online" or self.mission.mission_name in SCENARIOS
+        if forward and self.state != "STAGING":
+            target_e, target_n = self.geofence.forward_target(
+                (st.east_m, st.north_m), (target_e, target_n))
+            if math.hypot(target_e-st.east_m, target_n-st.north_m) <= 0.10 or spd <= 0.02:
+                target_e, target_n, spd = st.east_m, st.north_m, 0.
+            yaw_cmd = math.atan2(target_n-st.north_m, target_e-st.east_m) if spd else st.yaw_rad
+        else:
+            if self.geofence.enabled and len(self.geofence.safe_polygon) >= 3:
+                ok_t, dist_t = self.geofence.check_point(target_e, target_n, use_safe=True)
+                ok_cur, _ = self.geofence.check_point(st.east_m, st.north_m, use_safe=False)
+                if (not ok_t) and (self.state != "STAGING" or ok_cur):
+                    cx, cy = polygon_centroid(self.geofence.safe_polygon)
+                    pull_x = cx - st.east_m
+                    pull_y = cy - st.north_m
+                    pn = max(1e-3, math.hypot(pull_x, pull_y))
+                    blend = clamp((-dist_t) / 2.5, 0.3, 1.0)
+                    target_e = target_e * (1.0 - blend) + (st.east_m + pull_x / pn * 2.0) * blend
+                    target_n = target_n * (1.0 - blend) + (st.north_m + pull_y / pn * 2.0) * blend
+                    spd = min(spd, max_speed * 0.75)
 
-        target_e, target_n = self.geofence.constrain_target(target_e, target_n)
-        yaw_cmd = math.atan2(target_n - st.north_m, target_e - st.east_m) if spd > 0.08 else ref["yaw"]
+            target_e, target_n = self.geofence.constrain_target(target_e, target_n)
+            yaw_cmd = math.atan2(target_n - st.north_m, target_e - st.east_m) if spd > 0.08 else ref["yaw"]
         self._last_targets[bid] = (round(target_e, 2), round(target_n, 2))
         self._last_dispatched_vel[bid] = (spd * math.cos(yaw_cmd), spd * math.sin(yaw_cmd))
         self.fleet.send_goto(bid, target_e, target_n, spd, yaw_cmd)
@@ -1355,56 +1477,8 @@ class FormationController:
                 vx += (min_out - v_out) * ux
                 vy += (min_out - v_out) * uy
 
-        spd = math.hypot(vx, vy)
-        if spd > max_speed:
-            scale = max_speed / spd
-            vx *= scale
-            vy *= scale
-            spd = max_speed
-
-        look_t = self.lookahead_s
-        target_e = st.east_m + vx * look_t
-        target_n = st.north_m + vy * look_t
-        # 无避障威胁时融合弯曲参考轨前瞻，减少急弯切角与相位滞后
-        if ahead_ref is not None and feedforward and max_threat < 0.05:
-            target_e = 0.62 * target_e + 0.38 * (ahead_ref["x"] + 0.35 * ex)
-            target_n = 0.62 * target_n + 0.38 * (ahead_ref["y"] + 0.35 * ey)
-
-        # 将有效前瞻距离钳位到 [0.75m, 1.05m]：
-        # 既大于实船 WP_RADIUS(0.35m)/船长(0.70m) 防止原地画圈，又避免在 R=1.25m 弯道切角过大
-        if spd > 0.05:
-            de = target_e - st.east_m
-            dn = target_n - st.north_m
-            ld = math.hypot(de, dn)
-            if ld > 1e-4:
-                clamped_ld = clamp(ld, 0.75, 1.05)
-                if clamped_ld != ld:
-                    scale_ld = clamped_ld / ld
-                    target_e = st.east_m + de * scale_ld
-                    target_n = st.north_m + dn * scale_ld
-            else:
-                target_e = st.east_m + (vx / spd) * 0.75
-                target_n = st.north_m + (vy / spd) * 0.75
-
-        if self.geofence.enabled and len(self.geofence.safe_polygon) >= 3:
-            ok_t, dist_t = self.geofence.check_point(target_e, target_n, use_safe=True)
-            # STAGING 阶段若船本身正在从围栏外驶入围栏内起航点，直接朝起航点直行，不强拽向质心
-            ok_cur, _ = self.geofence.check_point(st.east_m, st.north_m, use_safe=False)
-            if (not ok_t) and (self.state != "STAGING" or ok_cur):
-                cx, cy = polygon_centroid(self.geofence.safe_polygon)
-                pull_x = cx - st.east_m
-                pull_y = cy - st.north_m
-                pn = max(1e-3, math.hypot(pull_x, pull_y))
-                blend = clamp((-dist_t) / 2.5, 0.3, 1.0)
-                target_e = target_e * (1.0 - blend) + (st.east_m + pull_x / pn * 2.0) * blend
-                target_n = target_n * (1.0 - blend) + (st.north_m + pull_y / pn * 2.0) * blend
-                spd = min(spd, max_speed * 0.75)
-
-        target_e, target_n = self.geofence.constrain_target(target_e, target_n)
-        yaw_cmd = math.atan2(target_n - st.north_m, target_e - st.east_m) if spd > 0.08 else ref["yaw"]
-        self._last_targets[bid] = (round(target_e, 2), round(target_n, 2))
-        self._last_dispatched_vel[bid] = (spd * math.cos(yaw_cmd), spd * math.sin(yaw_cmd))
-        self.fleet.send_goto(bid, target_e, target_n, spd, yaw_cmd)
+        self._dispatch_velocity_target(bid, st, ref, vx, vy, max_speed, ahead_ref,
+                                       feedforward, allow_ahead_blend=max_threat < 0.05)
 
     def _update_metrics(
         self, states: Dict[str, BoatState], refs: Dict[str, Dict[str, float]]
@@ -1510,6 +1584,8 @@ class FormationController:
             and (self._run_min_obstacle_clearance_m > 0.05 or not self.mission.intruder_track)
             and (self._run_min_wall_clearance_m > 0.0 or not self.geofence.enabled)
         )
+        if self.controller_mode == "v6_online":
+            audit_ok = audit_ok and self.state == "COMPLETED"
         protocol_audit = {
             "passed": bool(audit_ok),
             "rmse_m": round(run_rmse, 3),
@@ -1538,10 +1614,19 @@ class FormationController:
                 "protocol_audit": protocol_audit,
                 "controller_mode": self.controller_mode,
                 "v4_online": self.v4_engine.get_telemetry(),
+                "v6_online": dict(self.v6_engine.telemetry),
                 "gps_health": {"worst_hdop": worst_hdop, "min_satellites": min_sats, "quality": gps_quality},
                 "geofence_ok": gf_ok,
             }
         )
+
+    def _progress_pct(self, states: Dict[str, BoatState]) -> float:
+        if self.controller_mode == "v6_online" and self.state != "IDLE" and all(b in states for b in IDS):
+            if self.state == "COMPLETED":
+                return 100.
+            distance = min(states[b].east_m-q[0] for b, q in zip(IDS, NOMINAL)) - START_X
+            return round(100*clamp(distance/(END_X-START_X), 0., 1.), 1)
+        return round(100*clamp(self.sim_time_s/max(0.1, self.mission.duration_s), 0., 1.), 1)
 
     def get_snapshot(self) -> Dict[str, Any]:
         states = self.fleet.get_states()
@@ -1577,9 +1662,7 @@ class FormationController:
                 "current_phase": self.mission.sample_phase(self.sim_time_s),
                 "dock_slots": dict(self.dock_slots),
                 "start_slots": start_slots,
-                "progress_pct": round(
-                    100.0 * clamp(self.sim_time_s / max(0.1, self.mission.duration_s), 0.0, 1.0), 1
-                ),
+                "progress_pct": self._progress_pct(states),
                 "degraded_boats": sorted(self.degraded_boats),
                 "morph": self.get_morph_state(),
                 "params": self.get_params(),

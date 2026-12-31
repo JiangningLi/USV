@@ -11,6 +11,11 @@ from core.fleet_link import BoatState
 
 
 class FormationRecorder:
+    COMMAND_FIELDS = ("command_ts", "command_speed_mps", "command_yaw_rad", "ack_speed_mps",
+                      "yaw_rate_dps", "vx_mps", "vy_mps", "gps_stamp_s", "gps_age_s")
+    V6_FIELDS = ("theta", "theta_dot", "A_hat_spec", "A_hat_frob", "peer_m", "intruder_m", "fence_m",
+                 "brake_m", "backup_active", "solve_ms", "course_rate_dps", "terminal_stop", "side",
+                 "recovered_s", "slot_error_m", "status")
     BOAT_IDS = ("usv0", "usv1", "usv2", "usv3")
 
     def __init__(self, records_dir: str):
@@ -81,6 +86,9 @@ class FormationRecorder:
             "usv2_chat_e",
             "usv2_chat_n",
         ])
+        for bid in self.BOAT_IDS:
+            cols.extend(f"{bid}_{key}" for key in self.COMMAND_FIELDS)
+        cols.extend(f"v6_{key}" for key in self.V6_FIELDS)
         return cols
 
     def start(self, mission_summary: Dict[str, Any], geofence_dict: Dict[str, Any]) -> str:
@@ -97,6 +105,12 @@ class FormationRecorder:
                 "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "mission": mission_summary,
                 "geofence": geofence_dict,
+                "telemetry": {
+                    "command_ts": "last GCS transmit before observation, UNIX s or virtual simulation s",
+                    "ack_speed_mps": "last successful speed ACK, blank when unknown",
+                    "v6_margins": "minimum signed metres over command and backup, 999 for absent traffic",
+                    "v6_theta": "rad", "v6_theta_dot": "rad/s",
+                },
             }, ensure_ascii=False, indent=2)
             fp = open(csv_path, "x", newline="", encoding="utf-8")
             try:
@@ -199,6 +213,11 @@ class FormationRecorder:
                 drifts.get("usv2", [0.0, 0.0])[0],
                 drifts.get("usv2", [0.0, 0.0])[1],
             ])
+            for bid in self.BOAT_IDS:
+                st = states.get(bid)
+                row.extend(getattr(st, key, None) for key in self.COMMAND_FIELDS)
+            v6 = metrics.get("v6_online") or {}
+            row.extend(v6.get(key, "") for key in self.V6_FIELDS)
             self._writer.writerow(row)
             self._sample_count += 1
             if self._sample_count % 20 == 0:

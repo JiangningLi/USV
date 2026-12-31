@@ -161,6 +161,40 @@ def polygon_centroid(poly: Sequence[Point2D]) -> Point2D:
     return cx / (6.0 * area), cy / (6.0 * area)
 
 
+class NonconvexCorridor:
+    """Ordered simple polygon with a Euclidean disk inset, including reflex corners.
+
+    Query the signed distance directly so narrow necks may close or split the
+    safe region without constructing a convex hull or an invalid offset polygon.
+    """
+    def __init__(self, vertices: Sequence[Point2D], margin_m: float = 0.5):
+        points = list(vertices)
+        if points and points[-1] == points[0]:
+            points.pop()
+        if (len(points) < 3 or not math.isfinite(margin_m) or margin_m < 0
+                or not all(math.isfinite(v) for p in points for v in p)
+                or abs(polygon_area(points)) < 1e-9):
+            raise ValueError("invalid corridor")
+        self.raw_polygon = ensure_ccw(points)
+        self.margin_m = margin_m
+
+    def check_point(self, e: float, n: float, use_safe: bool = True) -> Tuple[bool, float]:
+        d = signed_distance_to_polygon(e, n, self.raw_polygon) - (self.margin_m if use_safe else 0.)
+        return d >= 0., d
+
+    def contains_segment(self, start: Point2D, end: Point2D) -> bool:
+        """Check both endpoints and every edge, including an intervening notch."""
+        if not self.check_point(*start)[0] or not self.check_point(*end)[0]:
+            return False
+        for a, b in zip(self.raw_polygon, self.raw_polygon[1:]+self.raw_polygon[:1]):
+            if (_cross(start, end, a)*_cross(start, end, b) < 0 and
+                    _cross(a, b, start)*_cross(a, b, end) < 0):
+                return False
+            if min(point_to_segment_dist(*p, *start, *end) for p in (a, b)) < self.margin_m:
+                return False
+        return True
+
+
 class GeofenceManager:
     """管理电子围栏（支持单船跑圈示教、导入历史轨迹、手绘多边形、矩形生成与一键自动适配）。"""
 
@@ -340,6 +374,20 @@ class GeofenceManager:
             return True, 999.0
         dist = signed_distance_to_polygon(e, n, poly)
         return dist >= 0.0, dist
+
+    def forward_target(self, start: Point2D, target: Point2D) -> Point2D:
+        """Intersect a forward segment with convex inner half-planes. Never reverse."""
+        if not self.enabled:
+            return target
+        if not self.check_point(*start)[0]:
+            return start
+        fraction = 1.
+        poly = self.safe_polygon
+        for a, b in zip(poly, poly[1:]+poly[:1]):
+            d0, d1 = _cross(a, b, start), _cross(a, b, target)
+            if d1 < 0 and d0 > d1:
+                fraction = min(fraction, max(0., d0/(d0-d1)-1e-9))
+        return (start[0]+fraction*(target[0]-start[0]), start[1]+fraction*(target[1]-start[1]))
 
     def constrain_target(self, e: float, n: float) -> Point2D:
         """软纠偏后仍越界时，沿凸围栏质心到目标的线段截取内侧点。"""

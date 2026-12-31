@@ -22,6 +22,7 @@ from core.mission_loader import MissionManager
 from core.qgc_bridge import QgcBridge
 from core.route_planner import build_routes
 from core.recorder import FormationRecorder
+from core.v6_online import SCENARIOS
 from core.tile_cache import TileCacheManager
 
 
@@ -46,6 +47,8 @@ def create_app(
     os.makedirs(tile_cache_dir, exist_ok=True)
 
     def _persist_gf():
+        if cfg.get("lock_experiment_geofence"):
+            raise ValueError("实验围栏已锁定，请在实验配置中核对坐标与边界")
         geofence.save_to_file(geofence_save_path, mission.origin_lat, mission.origin_lon, mission.transform.to_dict())
 
     tiles = TileCacheManager(tile_cache_dir)
@@ -290,6 +293,9 @@ def create_app(
         preset = str(body.get("preset", "helical_3plus1"))
         try:
             summary = mission.load_formation_preset(preset, body.get("params") or {})
+            if preset in SCENARIOS and fleet.is_sim():
+                fleet.sim_teleport(mission.simulation_poses())
+                controller.clear_trails()
             return jsonify({"ok": True, "mission": summary})
         except Exception as exc:
             return _err(str(exc))
@@ -972,12 +978,7 @@ def create_app(
 
     @app.route("/api/sim/reset_to_start", methods=["POST"])
     def api_sim_reset_start():
-        starts = mission.get_start_positions()
-        pos = {bid: (p["x"], p["y"], p["yaw"]) for bid, p in starts.items()}
-        if mission.intruder_track:
-            p0 = mission.intruder_track[0]
-            pos["usv3"] = (p0["x"], p0["y"], p0["yaw"])
-        ok, msg = fleet.sim_teleport(pos)
+        ok, msg = fleet.sim_teleport(mission.simulation_poses())
         if ok:
             controller.clear_trails()
         return jsonify({"ok": ok, "message": msg}), (200 if ok else 400)

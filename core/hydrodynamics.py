@@ -144,6 +144,7 @@ class FossenUSV6DOF:
 
         # 航速内环积分项
         self._speed_err_int = 0.0
+        self.unclipped_r_radps = 0.0
 
     def reset_controller(self) -> None:
         self._speed_err_int = 0.0
@@ -282,7 +283,8 @@ class FossenUSV6DOF:
 
         st.u = clamp(st.u + du * dt, -1.6, 2.8)
         st.v = clamp(st.v + dv * dt, -1.5, 1.5)
-        st.r = clamp(st.r + dr * dt, -2.0, 2.0)
+        self.unclipped_r_radps = st.r + dr * dt
+        st.r = clamp(self.unclipped_r_radps, -2.0, 2.0)
 
         # 6) 垂向 3-DOF 浮力恢复阻尼积分 (Heave, Roll, Pitch)
         az = self.wn_z * self.wn_z * (zeta - st.z) - 2.0 * self.zeta_z * self.wn_z * st.w

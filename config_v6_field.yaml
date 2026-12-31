@@ -1,0 +1,136 @@
+# ==============================================================================
+# 三船编队 (3+1 USV) 轨迹跟踪、电子围栏、动态避障与上位机地面站配置
+# ==============================================================================
+
+origin:
+  # 室外湖面默认 ENU 坐标原点（珠海，上位机可一键设为任意实船当前 GPS 位置）
+  lat: 22.3705900
+  lon: 113.5315900
+
+network:
+  # 本机 Mac 上位机与实船机载 agent 通信的 UDP 监听地址与端口
+  gcs_bind_host: "0.0.0.0"
+  gcs_udp_port: 15000
+  cmd_hz: 10.0
+  link_timeout_s: 5.0
+
+fleet:
+  usv0:
+    name: "1号船 (领航/编队0)"
+    boat_label: "Boat-1"
+    role: "formation"
+    mode: "real"
+    host: "192.168.30.221"
+    ssh_user: "cwkj"
+    agent_port: 15100
+    hull_radius_m: 0.38
+    color: "#38bdf8"
+  usv1:
+    name: "3号船 (编队1)"
+    boat_label: "Boat-3"
+    role: "formation"
+    mode: "real"
+    host: "192.168.30.183"
+    ssh_user: "wheeltec"
+    agent_port: 15101
+    hull_radius_m: 0.38
+    color: "#22c55e"
+  usv2:
+    name: "4号船 (编队2)"
+    boat_label: "Boat-4"
+    role: "formation"
+    mode: "real"
+    host: "192.168.30.129"
+    ssh_user: "cwkj"
+    agent_port: 15102
+    hull_radius_m: 0.38
+    color: "#f59e0b"
+  usv3:
+    name: "2号船 (动态入侵船/实船)"
+    boat_label: "Boat-2"
+    role: "intruder"
+    # 四条实船均已就绪；如需无4号船时改回 virtual 即可（上位机也可在线热切换）
+    mode: "real"
+    host: "192.168.30.211"
+    ssh_user: "wheeltec"
+    agent_port: 15103
+    hull_radius_m: 0.38
+    color: "#ef4444"
+
+rc:
+  # 与已验证的实船 ArduRover 遥控器配置完全一致:
+  # CH5: 最下档(~1051)=ACRO, 中间档(~1501)=LOITER(GPS定点停船)/STEERING, 最上档(~1951)=GUIDED
+  # CH6: 最上档(<=1250)=ARM, 中间档/最下档(>1250)=DISARM
+  mode_channel: 5
+  arm_channel: 6
+  auto_modes: ["GUIDED"]
+  manual_modes: ["MANUAL", "ACRO", "STEERING", "LOITER"]
+  arm_pwm_threshold: 1250
+  arm_pwm_inverted: true
+  # 遥控接管后，恢复 GUIDED 仍须在上位机手动继续。
+
+# Registered ENU template. Survey and verify origin before any real use.
+lock_experiment_geofence: true
+experiment:
+  outer_polygon_m: [[0, -4], [25, -4], [25, 4], [0, 4]]
+  inner_margin_m: 0.5  # x=[0.5,24.5], y=[-3.5,3.5]
+
+controller:
+  controller_mode: v6_online
+  control_hz: 10.0
+  staging_tolerance_m: 0.20
+  staging_speed_mps: 0.35
+  kp_pos: 0.80
+  lookahead_s: 0.55
+  max_speed_mps: 1.15
+  inter_usv_safe_dist_m: 1.05
+  inter_usv_repulse_dist_m: 1.45
+  intruder_safe_margin_m: 0.48
+  intruder_repulse_dist_m: 2.6
+  geofence_default_margin_m: 0.5
+  geofence_enforce_hold: true
+  fault_policy: fleet_hold
+  low_battery_v: 9.8
+  # Provisional assumptions for simulation. Replace with Day-1 bounds after review.
+  v6:
+    variant: coupled_shear
+    E: 0.25
+    wake_stagger_m: 0.45
+    omega_dps: 29.0
+    delta_chi_dps: 8.0
+    beta_rate_dps: 6.0
+    delay_s: 0.55
+    ramp_s: 1.25
+    brake_mps2: 0.55
+    drift_m: 0.08
+    traffic_error_m: 0.08
+    traffic_accel_mps2: 0.10
+    max_age_s: 0.5
+
+sim:
+  virtual_clock_sim: true
+  common_forcing: true
+  speed_gates: true
+  sim_hz: 50.0
+  seed: 1218
+  noise_pos_m: 0.02
+  current_e_mps: -0.02
+  current_n_mps: 0.015
+  speed_tau_s: 0.45
+
+data:
+  default_scenario: v6_head_on
+  records_dir: records
+  uploads_dir: uploads
+  tile_cache_dir: tile_cache
+
+gcs:
+  host: "127.0.0.1"
+  port: 8090
+  max_live_points: 800
+  # 仅用于地图预览，按用户截图及本地瓦片估算，未经现场测量。
+  site_reference:
+    name: "步道旁水道"
+    lat: 22.370530
+    lon: 113.531455
+    angle_deg: -30

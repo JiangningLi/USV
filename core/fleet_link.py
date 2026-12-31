@@ -95,6 +95,10 @@ class BoatState:
 
     manual_throttle: float = 0.0
     manual_steer: float = 0.0
+    command_ts: Optional[float] = None
+    command_speed_mps: Optional[float] = None
+    ack_speed_mps: Optional[float] = None
+    command_yaw_rad: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
@@ -137,6 +141,10 @@ class _HydroBoatSim:
         self.target_yaw: float = state.yaw_rad
         self.cmd_ts: float = 0.0
         self.cmd_queue: Deque[Tuple[float, str, float, float, float, float]] = deque(maxlen=64)
+        self.last_agent_s = self.last_nav_s = -math.inf
+        self.nav_speed = self.ramped_speed = 0.0
+        self.rx_queue: Deque[Tuple[float, BoatState]] = deque(maxlen=256)
+        self.delivered = replace(state)
         self.fc_rc_out: List[int] = [1500, 1500, 1500, 1500]
 
 
@@ -222,11 +230,15 @@ class BaseFleetLink:
 class SimFleetLink(BaseFleetLink):
     """20Hz Fossen 6-DOF 非线性水动力学 + 3D 波浪多船仿真器。"""
 
-    def __init__(self, cfg: Dict[str, Any]):
+    def __init__(self, cfg: Dict[str, Any], *, virtual_clock_sim: Optional[bool] = None):
         self.cfg = cfg
         self.origin_lat = float(cfg["origin"]["lat"])
         self.origin_lon = float(cfg["origin"]["lon"])
         sim_cfg = cfg.get("sim", {})
+        self.virtual_clock_sim = (bool(sim_cfg.get("virtual_clock_sim", False))
+                                  if virtual_clock_sim is None else virtual_clock_sim)
+        self._rng = random.Random(sim_cfg.get("seed", 1218)) if self.virtual_clock_sim else random
+        self.set_controller_profile(cfg.get("controller", {}).get("controller_mode", "classic"))
         self.sim_hz = float(sim_cfg.get("sim_hz", 20.0))
         self.max_speed = float(sim_cfg.get("max_speed_mps", 2.4))
         self.base_noise_pos = float(sim_cfg.get("noise_pos_m", 0.02))
@@ -253,13 +265,14 @@ class SimFleetLink(BaseFleetLink):
         self._thread: Optional[threading.Thread] = None
         self._boats: Dict[str, _HydroBoatSim] = {}
 
+        self.set_disturbances(sim_cfg)
         default_pos = {
             "usv0": (3.75, 0.0, 0.37),
             "usv1": (1.875, 1.083, -0.29),
             "usv2": (1.875, -1.083, -0.15),
             "usv3": (23.0, 0.0, math.pi),
         }
-        now = time.time()
+        now = self._clock()
         for bid, bcfg in cfg.get("fleet", {}).items():
             e0, n0, y0 = default_pos.get(bid, (0.0, 0.0, 0.0))
             lat, lon = enu_to_latlon(e0, n0, self.origin_lat, self.origin_lon)
@@ -295,6 +308,12 @@ class SimFleetLink(BaseFleetLink):
                 battery_v=12.4,
             )
             self._boats[bid] = _HydroBoatSim(st)
+
+    def set_controller_profile(self, mode: str) -> None:
+        """Explicit simulator settings also allow matched legacy A/B runs."""
+        sim = self.cfg.get("sim", {})
+        self.common_forcing = mode == "v6_online" or bool(sim.get("common_forcing", False))
+        self.speed_gates = bool(sim.get("speed_gates", mode == "v6_online"))
 
     def is_sim(self) -> bool:
         return True
@@ -399,14 +418,23 @@ class SimFleetLink(BaseFleetLink):
                     fcfg["agent_port"] = b.state.agent_port
             return True, f"已更新 {boat_id} 船队配置"
 
+    def _clock(self) -> float:
+        return self._wave_t if self.virtual_clock_sim else time.time()
+
+    def _snapshot(self, b: _HydroBoatSim) -> BoatState:
+        if not self.virtual_clock_sim or not (self.disturbances["comm_delay_ms"] or self.disturbances["packet_loss_pct"]):
+            return replace(b.state)
+        age = self._wave_t - b.delivered.last_rx_ts
+        return replace(b.delivered, link_age_s=age, connected=age <= float(self.cfg.get("network", {}).get("link_timeout_s", 5.)))
+
     def get_states(self) -> Dict[str, BoatState]:
         with self._lock:
-            return {bid: replace(b.state) for bid, b in self._boats.items()}
+            return {bid: self._snapshot(b) for bid, b in self._boats.items()}
 
     def get_state(self, boat_id: str) -> Optional[BoatState]:
         with self._lock:
             b = self._boats.get(boat_id)
-            return replace(b.state) if b else None
+            return self._snapshot(b) if b else None
 
     def send_goto(
         self, boat_id: str, target_e: float, target_n: float, speed_mps: float, yaw_rad: float
@@ -415,19 +443,22 @@ class SimFleetLink(BaseFleetLink):
             b = self._boats.get(boat_id)
             if not b:
                 return
+            b.state.command_ts = self._clock()
+            b.state.command_speed_mps = speed_mps
+            b.state.command_yaw_rad = yaw_rad
             loss = self.disturbances["packet_loss_pct"]
-            if loss > 0.0 and random.random() * 100.0 < loss:
+            if loss > 0.0 and self._rng.random() * 100.0 < loss:
                 return
             delay_s = self.disturbances["comm_delay_ms"] / 1000.0
-            deliver_ts = time.time() + delay_s
+            deliver_ts = self._clock() + delay_s
             spd = clamp(float(speed_mps), 0.0, self.max_speed)
-            if delay_s <= 0.005:
+            if delay_s <= (0.0 if self.virtual_clock_sim else 0.005):
                 b.cmd_type = "goto"
                 b.target_e = float(target_e)
                 b.target_n = float(target_n)
                 b.target_speed = spd
                 b.target_yaw = float(yaw_rad)
-                b.cmd_ts = time.time()
+                b.cmd_ts = self._clock()
             else:
                 b.cmd_queue.append((deliver_ts, "goto", float(target_e), float(target_n), spd, float(yaw_rad)))
 
@@ -439,7 +470,11 @@ class SimFleetLink(BaseFleetLink):
             b.cmd_queue.clear()
             b.cmd_type = "hold"
             b.target_speed = 0.0
-            b.cmd_ts = time.time()
+            b.cmd_ts = self._clock()
+            b.state.command_ts, b.state.command_speed_mps = b.cmd_ts, 0.0
+            b.state.command_yaw_rad = b.state.yaw_rad
+            b.state.ack_speed_mps = None
+            b.nav_speed = b.ramped_speed = 0.0
             b.model.reset_controller()
 
     def send_arm(self, boat_id: str, arm: bool) -> Tuple[bool, str]:
@@ -549,11 +584,18 @@ class SimFleetLink(BaseFleetLink):
                 b.state.lat, b.state.lon = enu_to_latlon(e, n, self.origin_lat, self.origin_lon)
                 b.cmd_type = "hold"
                 b.cmd_queue.clear()
+                b.rx_queue.clear()
+                b.nav_speed = b.ramped_speed = 0.0
+                b.last_agent_s = b.last_nav_s = -math.inf
+                b.state.ack_speed_mps = b.state.command_ts = b.state.command_speed_mps = None
+                b.state.command_yaw_rad = None
+                b.state.last_rx_ts = self._clock()
+                b.delivered = replace(b.state)
             return True, "已复位仿真船只位置"
 
     def step_once(self, dt: float) -> None:
-        now = time.time()
         with self._lock:
+            now = self._clock()
             self._wave_t += dt
             for b in self._boats.values():
                 self._step_boat(b, dt, now)
@@ -572,10 +614,10 @@ class SimFleetLink(BaseFleetLink):
         st.connected = True
         st.last_rx_ts = now
         st.link_age_s = 0.0
-        st.rtt_ms = round(10.0 + self.disturbances["comm_delay_ms"] * 2.0 + random.uniform(0.0, 3.0), 1)
+        st.rtt_ms = round(10.0 + self.disturbances["comm_delay_ms"] * 2.0 + self._rng.uniform(0.0, 3.0), 1)
         st.packet_loss_pct = self.disturbances["packet_loss_pct"]
 
-        while b.cmd_queue and b.cmd_queue[0][0] <= now:
+        while b.cmd_queue and b.cmd_queue[0][0] <= now + 1e-9:
             _, ctype, te, tn, spd, tyaw = b.cmd_queue.popleft()
             b.cmd_type = ctype
             b.target_e = te
@@ -593,12 +635,33 @@ class SimFleetLink(BaseFleetLink):
             left_cmd = clamp(thr + str_c * 0.75, -1.0, 1.0)
             right_cmd = clamp(thr - str_c * 0.75, -1.0, 1.0)
         elif st.mode == "GUIDED" and b.cmd_type == "goto" and (now - b.cmd_ts) < 2.5:
-            left_cmd, right_cmd = b.model.compute_guided_thrusters(
-                b.phys, b.target_e, b.target_n, b.target_speed, b.target_yaw, dt
-            )
+            speed = b.target_speed
+            if self.speed_gates:
+                # Agent ACK and downstream navigation gate are separate clocks.
+                if speed <= 0.02:
+                    st.ack_speed_mps = None
+                    b.nav_speed = b.ramped_speed = 0.0
+                else:
+                    if (now - b.last_agent_s >= 0.4 - 1e-9 and
+                            (st.ack_speed_mps is None or abs(speed - st.ack_speed_mps) >= 0.07)):
+                        st.ack_speed_mps = max(0.2, speed)
+                        b.last_agent_s = now
+                    if now - b.last_nav_s >= 0.5 - 1e-9 and st.ack_speed_mps is not None:
+                        b.nav_speed = st.ack_speed_mps
+                        b.last_nav_s = now
+                    # Approximate slew and acceleration limits in speed space.
+                    b.ramped_speed += clamp(b.nav_speed - b.ramped_speed, -0.65*dt, 0.65*dt)
+                speed = b.ramped_speed
+            if self.speed_gates and speed == 0.0:
+                # Zero-speed agent anchor has no waypoint bearing.
+                left_cmd, right_cmd = b.model.compute_guided_thrusters(
+                    b.phys, b.phys.e, b.phys.n, 0.0, b.phys.yaw, dt)
+            else:
+                left_cmd, right_cmd = b.model.compute_guided_thrusters(
+                    b.phys, b.target_e, b.target_n, speed, b.target_yaw, dt)
 
         # 入侵船按基准流场不受人工水流偏航时保持稳定推进，或均采用同一湖面 3D 波浪场
-        env = self.hydro_env if st.role == "formation" else HydroEnvironment(
+        env = self.hydro_env if self.common_forcing or st.role == "formation" else HydroEnvironment(
             wave_height_m=self.hydro_env.wave_height_m,
             wavelength_m=self.hydro_env.wavelength_m,
             wave_dir_deg=self.hydro_env.wave_dir_deg,
@@ -612,8 +675,8 @@ class SimFleetLink(BaseFleetLink):
         # 同步 6-DOF 状态到遥测
         p = b.phys
         gps_sigma = self.disturbances["gps_noise_m"]
-        st.east_m = p.e + (random.gauss(0.0, gps_sigma) if gps_sigma > 1e-4 else 0.0)
-        st.north_m = p.n + (random.gauss(0.0, gps_sigma) if gps_sigma > 1e-4 else 0.0)
+        st.east_m = p.e + (self._rng.gauss(0.0, gps_sigma) if gps_sigma > 1e-4 else 0.0)
+        st.north_m = p.n + (self._rng.gauss(0.0, gps_sigma) if gps_sigma > 1e-4 else 0.0)
         st.heave_m = p.z
         st.roll_deg = math.degrees(p.roll)
         st.pitch_deg = math.degrees(p.pitch)
@@ -627,6 +690,15 @@ class SimFleetLink(BaseFleetLink):
         st.pwm_left = p.pwm_left
         st.pwm_right = p.pwm_right
         st.lat, st.lon = enu_to_latlon(st.east_m, st.north_m, self.origin_lat, self.origin_lon)
+        if self.virtual_clock_sim:
+            st.last_rx_ts = self._wave_t
+            # Sample the telemetry radio at 10 Hz independently of physics.
+            if int((now + 1e-9)*10) < int((self._wave_t + 1e-9)*10):
+                if not st.packet_loss_pct or self._rng.random()*100 >= st.packet_loss_pct:
+                    due = self._wave_t + self.disturbances["comm_delay_ms"] / 1000
+                    b.rx_queue.append((due, replace(st)))
+            while b.rx_queue and b.rx_queue[0][0] <= self._wave_t + 1e-9:
+                _, b.delivered = b.rx_queue.popleft()
 
 
 class RealFleetLink(BaseFleetLink):
@@ -849,6 +921,13 @@ class RealFleetLink(BaseFleetLink):
         raw = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
         try:
             self._sock.sendto(raw, self._endpoints[boat_id])
+            if payload["cmd"] in ("goto_global", "hold"):
+                with self._lock:
+                    st = self._states[boat_id]
+                    st.command_ts = payload["ts"]
+                    st.command_speed_mps = float(payload.get("speed_mps", 0.0))
+                    st.command_yaw_rad = (compass_deg_to_enu_yaw(payload["heading_deg"])
+                                          if "heading_deg" in payload else None)
         except OSError:
             pass
 
@@ -1072,6 +1151,8 @@ class RealFleetLink(BaseFleetLink):
         st.fc_connected = msg.get("fc_connected") is True
         st.fc_mode = str(msg.get("fc_mode", msg.get("mode", ""))).upper()
         st.hold_ack = str(msg.get("hold_ack", ""))
+        speed = msg.get("sent_speed_mps")
+        st.ack_speed_mps = float(speed) if isinstance(speed, (int, float)) and 0 <= speed <= 3 else None
         for name in ("fc_age_s", "gps_age_s", "heading_age_s"):
             age = float(msg.get(name, 999.0))
             setattr(st, name, age if math.isfinite(age) and age >= 0 else 999.0)

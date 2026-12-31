@@ -5,6 +5,8 @@
   仿真模式: python3 main.py --sim --port 8090
   实船/混合模式: python3 main.py --real --port 8090
 """
+from __future__ import annotations
+
 import argparse
 from werkzeug.serving import make_server
 import os
@@ -27,6 +29,15 @@ from gcs.server import create_app
 def load_config(path: str) -> dict:
     with open(path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
+
+
+def load_experiment_fence(cfg: dict, geofence: GeofenceManager, path: str) -> dict | None:
+    if cfg.get("lock_experiment_geofence", False):
+        experiment = cfg["experiment"]
+        geofence.set_from_polygon(experiment["outer_polygon_m"], experiment["inner_margin_m"],
+                                   source="yaml:locked_v6")
+        return None
+    return geofence.load_from_file(path)
 
 
 def main() -> None:
@@ -59,7 +70,9 @@ def main() -> None:
 
     if yaml_path and os.path.isfile(yaml_path):
         mission.load_obstacles_yaml_file(yaml_path)
-    if os.path.isfile(csv_path):
+    if data_cfg.get("default_scenario"):
+        mission.load_v6_scenario(data_cfg["default_scenario"])
+    elif os.path.isfile(csv_path):
         mission.load_waypoints_csv_file(csv_path, mode="auto")
     else:
         raise SystemExit(f"找不到配置的航点文件 {csv_path}")
@@ -70,7 +83,7 @@ def main() -> None:
     # 模拟环境与实船标定互相隔离。
     gf_name = "saved_geofence.json" if run_mode == "real" else f"saved_geofence_{run_mode}.json"
     gf_save_path = os.path.join(BASE_DIR, "data", gf_name)
-    restored_origin = geofence.load_from_file(gf_save_path)
+    restored_origin = load_experiment_fence(cfg, geofence, gf_save_path)
     if restored_origin and "lat" in restored_origin and "lon" in restored_origin:
         mission.set_origin(restored_origin["lat"], restored_origin["lon"])
         if geofence.alignment:
@@ -104,12 +117,7 @@ def main() -> None:
         fleet = SimFleetLink(cfg)
     # 仿真/HITL 启动时直接将虚拟船初始化在 t=0 标准起航位
     if run_mode in ("sim", "hitl"):
-        starts = mission.get_start_positions()
-        tp = {bid: (r["x"], r["y"], r["yaw"]) for bid, r in starts.items()}
-        if mission.intruder_track:
-            p0 = mission.intruder_track[0]
-            tp["usv3"] = (p0["x"], p0["y"], p0["yaw"])
-        fleet.sim_teleport(tp)
+        fleet.sim_teleport(mission.simulation_poses())
     controller = FormationController(cfg, fleet, mission, geofence, recorder)
 
     app = create_app(

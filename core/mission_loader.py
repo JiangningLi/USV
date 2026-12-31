@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import yaml
 
+from core.v6_online import D0, END_X, IDS, NOMINAL, SCENARIOS, START_X
 from core.route_planner import build_routes, sample_route
 from core.geo import clamp, latlon_to_enu, rotate_2d, wrap_angle_rad
 
@@ -505,7 +506,60 @@ class MissionManager:
     # ------------------------------------------------------------------
     # 预设编队轨迹生成
     # ------------------------------------------------------------------
+    def load_v6_scenario(self, name: str) -> Dict[str, Any]:
+        """Identical eastbound nominal triangle in all cases. Only the separate
+        boat-2 driver samples the encounter script. Times are in seconds.
+        """
+        if name not in SCENARIOS:
+            raise ValueError("unknown v6 corridor scenario")
+        center, intr = [], []
+        boats = {b: [] for b in IDS}
+        for k in range(361):
+            t = k / 10.
+            # Unit cruise with a one-second start and three-second stop.
+            distance = (0.5*t*t if t < 1 else t-0.5 if t <= 33 else 34-(36-t)**2/6)
+            x = START_X + (END_X-START_X)*distance/34
+            center.append(dict(t=t, x=x, y=0.))
+            for bid, (dx, dy) in zip(IDS, NOMINAL):
+                boats[bid].append(dict(t=t, x=x+dx, y=dy))
+            if name != "v6_nominal":
+                u = t
+                if name == "v6_braking_weave":
+                    # Smoothly brake, wait and resume on a sinusoidal path.
+                    if 11 < t < 13:
+                        u = t - (t-11)**2/4
+                    elif 13 <= t <= 15:
+                        u = 12.
+                    elif 15 < t < 17:
+                        u = 12 + (t-15)**2/4
+                    elif t >= 17:
+                        u = t-4
+                travel = min(20.6, 0.65*u)
+                y = 0.
+                if name == "v6_oblique":
+                    y = -1.85+0.19*travel
+                elif name == "v6_braking_weave":
+                    y = 0.25*math.sin(0.72*travel)
+                intr.append(dict(t=t, x=22.7-travel, y=y))
+        with self._lock:
+            self.mission_mode, self.mission_name = "formation", name
+            self.source_label = "preset:"+name
+            self.active_boats = list(IDS)
+            self.raw_center = _recompute_kinematics(center)
+            self.raw_boats = {b: _recompute_kinematics(track) for b, track in boats.items()}
+            self.nominal_edge_length_m = D0
+            self.raw_ref_boats, self.raw_phases = {}, []
+            self.has_preplanned_avoidance = False
+            self.raw_intruders = {"csv_direct": _recompute_kinematics(intr)} if intr else {}
+            self.raw_duration_s = center[-1]["t"]
+            self.transform = MissionTransform(intruder_mode="csv_direct" if intr else "none",
+                                              tracking_mode="online_avoid")
+            self._rebuild_transformed()
+            return self.get_summary()
+
     def load_formation_preset(self, preset: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if preset in SCENARIOS:
+            return self.load_v6_scenario(preset)
         p = params or {}
         dt = float(p.get("dt_s", 0.2))
         speed = float(p.get("speed_mps", 1.15))
@@ -1204,6 +1258,16 @@ class MissionManager:
                 else:
                     hi = mid - 1
             return self.raw_phases[lo][1]
+
+    def simulation_poses(self) -> Dict[str, Tuple[float, float, float]]:
+        """Spawn only from t=0. Park inactive boat 2 away from nominal slots."""
+        starts = self.get_start_positions()
+        if self.intruder_track:
+            starts["usv3"] = self.intruder_track[0]
+        poses = {b: (p["x"], p["y"], p["yaw"]) for b, p in starts.items()}
+        if self.mission_name == "v6_nominal" and "usv3" not in poses:
+            poses["usv3"] = (12.5, 2.65, math.pi)
+        return poses
 
     def get_start_positions(self) -> Dict[str, Dict[str, float]]:
         return self.sample_boats(0.0)

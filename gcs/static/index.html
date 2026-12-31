@@ -610,6 +610,10 @@
         <div class="row">
           <select id="formationPreset" class="grow">
             <option value="helical_3plus1">预设: 旋转等边三角形螺旋</option>
+            <option value="v6_nominal">v6 标称三角直航</option>
+            <option value="v6_head_on">v6 正面对遇</option>
+            <option value="v6_oblique">v6 斜穿</option>
+            <option value="v6_braking_weave">v6 刹停与蛇形</option>
             <option value="triangle_line">预设: 等边三角形直线巡航</option>
             <option value="triangle_rect">预设: 等边三角形矩形巡逻</option>
             <option value="line_abreast">预设: 三船横队并进</option>
@@ -921,6 +925,7 @@
             <select id="pCtrlMode" onchange="applyCtrlParams()">
               <option value="classic">classic (传统前馈 + APF 排斥 · 影子记录 σ_min)</option>
               <option value="v4_a1_drift">v4_a1_drift (v4 恒定漂移 A1 + B样条 MPC + KKT)</option>
+              <option value="v6_online">v6_online (25×8 m 保距耦合剪切)</option>
               <option value="v4_online">v4_online (v4 空间阵列剪切 A2 + B样条 MPC + KKT)</option>
             </select>
           </label>
@@ -1155,7 +1160,7 @@ const view = { cx: 30, cy: 0, scale: 11.0, dragging: false, lastX: 0, lastY: 0, 
 const viewer3d = new window.LakeViewer3D(el('view3dWrap'));
 const boatNames = {usv0:'1 号', usv1:'3 号', usv2:'4 号', usv3:'2 号'};
 const phases = {IDLE:'待命',STAGING:'集结中',STAGED:'已集结',RUNNING:'航行中',RETURNING:'返航中',
-  PAUSED:'已暂停', PAUSED_BY_RC:'遥控接管', COMPLETED:'已完成', EMERGENCY_HOLD:'急停锁定'};
+  PAUSED:'已暂停', PAUSED_BY_RC:'遥控接管', COMPLETED:'已完成', TIMEOUT:'超时', UNRECOVERED:'未复形', ABORTED:'已中止', EMERGENCY_HOLD:'急停锁定'};
 const holds = {pending:'等待回执',timeout:'停船未确认',offline:'失联未确认',confirmed:'HOLD 或上锁已确认',simulated:'模拟停船'};
 const scenes = { '5x25_s1':'S1_head_on', '5x25_s2':'S2_starboard_oblique', '5x25_s3':'S3_head_on_weave', '5x25_nom':'formation_only_no_intruder' };
 let incompatible = false, refreshingSite = false;
@@ -2060,6 +2065,18 @@ function renderUI(st) {
   el('modeBadge').className = 'pill ' + (rm === 'sim' ? 'sim' : (rm === 'hitl' ? 'ok' : 'real'));
   el('hitlBanner').style.display = rm === 'hitl' ? 'block' : 'none';
 
+  if (el('v4TelemetryLine')) {
+    const v4 = (st.metrics && st.metrics.v4_online) || {};
+    const cm = (st.metrics && st.metrics.controller_mode) || st.params?.controller_mode || 'classic';
+    if (cm === 'v6_online') {
+      const v6 = st.metrics?.v6_online || {};
+      el('v4TelemetryLine').textContent = `v6 · θ=${(v6.theta||0).toFixed(2)} rad · 形变误差=${(v6.A_hat_spec||0).toFixed(3)} · 求解=${(v6.solve_ms||0).toFixed(2)} ms${v6.backup_active ? ' · 备用制动' : ''}`;
+    } else if (cm === 'v4_online' || cm === 'v4_a1_drift') {
+      el('v4TelemetryLine').textContent = `${cm} · σ_min=${(v4.sigma_min||0).toFixed(2)} · CRLB缩减=${(v4.crlb_shrinkage||0).toFixed(2)} · 求解=${(v4.solve_ms||0).toFixed(1)}ms · 违约=${v4.curv_violations||0}`;
+    } else {
+      el('v4TelemetryLine').textContent = `classic 模式 (影子阵列 σ_min=${(v4.sigma_min||0).toFixed(2)})`;
+    }
+  }
   if (!uiSyncedOnce) {
     uiSyncedOnce = true;
     const he = st.hydro_env || {};
@@ -2068,15 +2085,6 @@ function renderUI(st) {
     if (typeof he.wave_dir_deg === 'number') el('hWaveDir').value = he.wave_dir_deg;
     const pm = st.params || {};
     if (pm.controller_mode && el('pCtrlMode')) el('pCtrlMode').value = pm.controller_mode;
-    if (el('v4TelemetryLine')) {
-      const v4 = (st.metrics && st.metrics.v4_online) || {};
-      const cm = (st.metrics && st.metrics.controller_mode) || pm.controller_mode || 'classic';
-      if (cm === 'v4_online' || cm === 'v4_a1_drift') {
-        el('v4TelemetryLine').textContent = `${cm} · σ_min=${(v4.sigma_min||0).toFixed(2)} · CRLB缩减=${(v4.crlb_shrinkage||0).toFixed(2)} · 求解=${(v4.solve_ms||0).toFixed(1)}ms · 违约=${v4.curv_violations||0}`;
-      } else {
-        el('v4TelemetryLine').textContent = `classic 模式 (影子阵列 σ_min=${(v4.sigma_min||0).toFixed(2)})`;
-      }
-    }
     if (pm.fault_policy) el('pFaultPolicy').value = pm.fault_policy;
     if (typeof pm.low_battery_v === 'number') el('pLowBat').value = pm.low_battery_v;
     if (typeof pm.kp_pos === 'number') { el('pKp').value = pm.kp_pos; el('lblKp').textContent = pm.kp_pos.toFixed(2); }
