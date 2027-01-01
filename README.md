@@ -4,6 +4,15 @@
 
 **状态为暂停开发的交接快照。** 已有理论原型、规划器、三自由度仿真器和六个基线实现。基线验证尚无完整归档，禁止据此宣布测试通过、优于基线或实艇安全。接手请先读[中文交接文档](HANDOVER.md)。
 
+## 获取本分支
+
+本分支保存研发快照。仓库的 main 分支保留原实艇工程。子模块固定到该工程的历史提交，检出时请保留分支名和递归选项。
+
+```bash
+git clone --branch usv-stf-v2 --recurse-submodules https://github.com/JiangningLi/USV.git usv-stf-v2
+cd usv-stf-v2
+```
+
 ## 快速自检
 
 从本仓库根目录执行，使用 Linux、Python 3.11 和支持 C++17 的 g++。第一条校验只需 Python 标准库，离线可用。
@@ -30,4 +39,4 @@ git submodule update --init --recursive
 - [数学描述](usv_stf_v2/theory/mathematical_formulation.md) · [理论证明](usv_stf_v2/theory/theoretical_analysis.md) · [CFP 源码](usv_stf_v2/src/cfp)
 - [实验协议](usv_stf_v2/experiments/experiment_protocol.md) · [基线协议](usv_stf_v2/baselines/baseline_protocol.md) · [工程接口](usv_stf_v2/engineering/unified_interface_spec.md)
 
-仓库含未发表材料与本机路径记录，按私有研究资料交接。第三方资料的授权见[交接文档](HANDOVER.md#第三方资料)。
+本分支含尚未发表的研究材料与历史路径记录。第三方资料的授权见[交接文档](HANDOVER.md#第三方资料)。
