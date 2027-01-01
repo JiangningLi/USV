@@ -1,0 +1,1344 @@
+Article
+
+Safe Guidance Strategy for Affine Formation Manoeuvre of
+ASVs Using the Interference Vector Method
+Yiping Liu * and Jianqiang Zhang
+
+
+                                         Ordnance Engineering College, Naval University of Engineering, Wuhan 430031, China
+                                         * Correspondence: d25382602@nue.edu.cn
+
+
+                                         Abstract
+                                         This paper presents a safe guidance strategy for affine formations based on the Interference
+                                         Vector Method (IVM) to address dynamic formation guidance and collision avoidance for
+                                         Autonomous Surface Vessels (ASVs) in multi-obstacle environments. An affine formation
+                                         control framework is first adopted to enable dynamic formation transformations for the
+                                         Autonomous Surface Vessel (ASV) fleet. Building on this, an IVM-based obstacle avoidance
+                                         method is developed, enabling the formation to evade both static and dynamic obstacles in
+                                         real time. Furthermore, a course guidance law based on the Vector Field Method (VFM)
+                                         and a speed magnitude guidance law based on Control Barrier Functions (CBFs) are
+                                         proposed to simultaneously achieve formation guidance and prevent inter-vessel collisions.
+                                         The proposed safe guidance strategy is rigorously validated through theoretical proofs
+                                         and comprehensive numerical simulations. The simulation results further confirm the
+                                         robustness of the obstacle avoidance algorithm under ideal perception conditions, as well
+                                         as the practical applicability of the overall strategy in complex, obstacle-rich environments.
+
+                                         Keywords: Autonomous Surface Vessels; formation obstacle avoidance; guidance strategy;
+                                         affine formation
+
+
+
+
+                                         1. Introduction
+                                              Oceans, the Earth’s most extensive geographic feature, cover approximately 71% of the
+                                         planet’s surface and hold vast natural resources and strategic importance [1,2]. The demand
+                                         for ocean resource exploration, environmental monitoring, and related activities continues
+                                         to grow rapidly [3], driving the development of advanced, efficient, and intelligent marine
+                                         operational technologies. ASVs, as intelligent platforms with autonomous navigation
+                                         capabilities, have been widely employed in marine environmental assessment, resource
+                                         exploration, and related applications [4–6]. Compared with single ASVs, multi-ASV for-
+Academic Editors: Ying Zhao and          mations offer distinct advantages in payload capacity, operational efficiency, and fault
+Shuanghe Yu                              tolerance, making them highly suitable for large-scale maritime missions [7]. Consequently,
+Received: 6 January 2026                 research into multi-ASV formation systems carries both significant scientific value and
+Revised: 4 February 2026                 engineering relevance [8].
+Accepted: 5 February 2026                     In complex maritime environments containing multiple static and dynamic obstacles,
+Published: 10 February 2026
+                                         ASV formations must perform safe and efficient avoidance manoeuvres. A robust and
+Copyright: © 2026 by the authors.
+                                         effective formation obstacle avoidance strategy is essential for ensuring navigational safety.
+Licensee MDPI, Basel, Switzerland.
+                                         Several approaches have been applied in the ASV domain. The Artificial Potential Field
+This article is an open access article
+distributed under the terms and
+                                         (APF) method [9–11] is popular owing to its intuitive concept, computational efficiency, and
+conditions of the Creative Commons       ease of implementation. By designing repulsive functions based on the relative distance and
+Attribution (CC BY) license.             bearing between the ASV and obstacles, APF drives the ASV to maintain a safe distance and
+
+
+J. Mar. Sci. Eng. 2026, 14, 341                                                                             https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                              2 of 25
+
+
+
+                                  avoid collisions [12,13]. However, in environments with multiple obstacles, APF’s superpo-
+                                  sition of multiple repulsive vectors can produce redundant avoidance forces, potentially
+                                  trapping the vessel in local minima. The Velocity Obstacle (VO) method [14–16] is another
+                                  widely used approach; when combined with collision avoidance rules, it can effectively
+                                  address risks in certain encounter scenarios [17]. Nonetheless, in dynamic, multi-obstacle
+                                  settings, the computational load of VO increases sharply, and its effectiveness depends
+                                  heavily on accurately predicting obstacle motion. Model Predictive Control (MPC) [18] has
+                                  been widely applied in motion planning, with Nonlinear MPC (NMPC) demonstrating
+                                  the capability to guide ASVs for obstacle avoidance during trajectory tracking under strict
+                                  state constraints [19]. However, MPC—particularly NMPC—requires solving online opti-
+                                  mization problems iteratively, which imposes a significant computational burden and often
+                                  fails to meet stringent real-time requirements in dynamic environments. Deep reinforce-
+                                  ment learning has also been explored for obstacle avoidance [20,21], offering promising
+                                  adaptability in complex scenarios; yet, its dependence on extensive training data and
+                                  limited generalization capability in unseen environments currently restricts its practical
+                                  deployment in field applications.
+                                        In complex marine navigation environments, in addition to performing obstacle
+                                  avoidance operations, ASV formations still require the capability for real-time formation
+                                  transformation. Maintaining a single fixed initial configuration is usually insufficient to
+                                  effectively adapt to complex and variable maneuvering demands and environmental con-
+                                  straints. Particularly in constrained scenarios such as narrow channels, island groups, or
+                                  ports, strict preservation of the initial formation configuration is often infeasible, making
+                                  formation adaptability crucial. To address this, Lin et al. [22] introduced a formation control
+                                  method based on affine transformation theory, designing a control law via stress balancing
+                                  and laying the groundwork for later studies. This approach uses the initial formation as
+                                  a reference while enabling translation, rotation, scaling, and shearing transformations to
+                                  meet task requirements. Zhao [23] expanded on affine manoeuvres for multi-agent systems;
+                                  Zhi et al. [24] addressed time-varying leader states, and Wen et al. [25] proposed a recon-
+                                  figuration controller applying affine transformations to distance-based rigid frameworks.
+                                  These methods are structurally simple and computationally efficient, offering strong practi-
+                                  cal potential. However, a critical challenge remains: ensuring that formations avoid external
+                                  obstacles while preventing inter-vessel collisions during dynamic transformations. Existing
+                                  affine formation control approaches have yet to fully address the real-time, coordinated
+                                  obstacle and collision avoidance demands associated with such transformations.
+                                        Furthermore, effective formation navigation relies critically on precise ASV guid-
+                                  ance. ASVs within a formation are often heterogeneous, differing in hull configurations,
+                                  propulsion systems, manoeuvring capabilities (e.g., maximum speed, turning radius),
+                                  and load capacities. This heterogeneity results in highly diverse dynamic models. From
+                                  an engineering perspective, ASV actuators—such as rudders and engines—typically re-
+                                  quire only heading and speed magnitude commands from the navigation control system.
+                                  Therefore, conducting guidance control research at the kinematic level offers greater engi-
+                                  neering feasibility and universality. In multi-agent cooperative formation guidance research,
+                                  the VFM has demonstrated outstanding performance in guiding autonomous intelligent
+                                  agents—such as unmanned aerial vehicles and robots—owing to its design simplicity, high
+                                  tracking accuracy, and strong global convergence properties. The core theoretical frame-
+                                  work of mainstream approaches in this field is largely based on the pioneering work of
+                                  Nelson et al. [26] and Panagou et al. [27]. As a major advancement, Kapitanyuk et al. [28]
+                                  introduced a universal VFM applicable to desired paths defined by arbitrary smooth curves,
+                                  significantly broadening its applicability. Researchers have since integrated path tracking
+                                  with real-time obstacle avoidance via vector field superposition strategies, enabling agents
+
+
+
+                                                                                               https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                 3 of 25
+
+
+
+                                  to avoid both static and dynamic obstacles while maintaining stable path tracking [29–32].
+                                  However, VFM applied to ASV guidance and obstacle avoidance still faces notable limita-
+                                  tions. Near the target position, existing VFM-based guidance laws often require excessive
+                                  heading adjustments, leading to sharp manoeuvres or frequent abrupt turns. This not only
+                                  causes unnecessary manoeuvring but may also create safety risks in constrained scenarios.
+                                  Furthermore, for irregularly shaped or structurally complex obstacles, constructing smooth,
+                                  globally safe vector fields that ensure effective avoidance remains highly challenging. These
+                                  issues significantly limit the ability of ASVs to achieve robust, efficient, and autonomous
+                                  navigation in complex, dynamic maritime environments.
+                                       Building on the above analysis of the research background, challenges, and limitations,
+                                  this paper addresses the critical problem of safe manoeuvring guidance for multiple ASVs
+                                  in complex obstacle environments. A safe formation guidance strategy is proposed that
+                                  integrates the IVM, affine formation theory, and a novel vector-based guidance method.
+                                  The strategy is designed to effectively manage challenges, including dynamic formation
+                                  transformations and complex obstacle avoidance. The main innovations and contributions
+                                  are as follows:
+                                  1.   Dynamic Obstacle Avoidance Mechanism: Inspired by Khansari-Zadeh et al. [33], a
+                                       mechanism is proposed that dynamically adjusts the guidance vector of each ASV
+                                       based on the distance, geometric profile, and velocity of surrounding obstacles. This
+                                       approach eliminates the need to construct obstacle-based vector fields, greatly im-
+                                       proving safety in complex scenarios involving multiple dynamic obstacles. It also
+                                       achieves high computational efficiency and strong adaptability and robustness in
+                                       obstacle avoidance under idealized perception conditions.
+                                  2.   Optimised Course Guidance Law and Collision Avoidance: To address abrupt heading
+                                       changes near target positions—common in existing VFM-based methods—a course
+                                       guidance law is developed by optimising the vector field structure. This reduces
+                                       unnecessary manoeuvres near the target and works in conjunction with a speed
+                                       magnitude guidance law for high-precision tracking. Additionally, an inter-vessel
+                                       collision avoidance strategy is introduced, adjusting speed magnitude upon detecting
+                                       potential collision risks to maintain safe distances. This reduces excessive manoeuvres
+                                       and path redundancy typical of conventional approaches, thereby enhancing overall
+                                       manoeuvring efficiency and formation robustness in dense obstacle environments.
+
+                                  2. Problem Formulation
+                                      This section introduces the kinematic model of ASVs, the obstacle model, and the
+                                  fundamental construction of affine formations, forming the basis for the subsequent devel-
+                                  opment of safe formation manoeuvre guidance.
+
+                                  2.1. Kinematic Model of ASVs
+                                       This study focuses on safe formation manoeuvre guidance for multi-ASV systems.
+                                  While ASV motion states are often described using a six-degree-of-freedom (6-DoF) kine-
+                                  matic model, such a representation entails high computational complexity and cost, par-
+                                  ticularly in multi-node cluster systems. Given that ASV operations are confined to the
+                                  horizontal plane, their motion can be effectively represented by a three-degree-of-freedom
+                                  (3-DoF) model, which captures surge, sway, and yaw motions. The kinematic model for the
+                                  i-th ASV is expressed as follows:
+                                                                   .
+                                                                    x. i = ui cosφi − vi sinφi
+                                                                   
+                                                                      yi = ui sinφi + vi cosφi                                     (1)
+                                                                    φ. = r , i = 1, . . . , N
+                                                                   
+                                                                        i    i
+
+
+
+
+                                                                                                  https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                   4 of 25
+
+
+                                               h           iT
+                                  where ηi = xi yi φi         ∈ R3 is the pose of the i-th ASV in the geodetic coordinate
+                                  system; N is the total number of ASVs; φi is the yaw angle of the i-th ASV; ui and vi are the
+                                  surge and sway speeds of the i-th ASV, respectively (under the idealised assumption of
+                                  underactuation, the sway speed is considered vi = 0); ri is the yaw rate of the i-th ASV.
+
+                                  Remark 1. It is assumed that ηi , ui and vi for each ASV are measurable. In practical applications,
+                                  integrating Global Navigation Satellite Systems (GNSSs) with Inertial Navigation Systems (INSs)
+                                  can greatly enhance the measurement accuracy of position and speed [34].
+
+
+                                  2.2. Obstacle Model
+                                        Assume the i-th ASV encounters K obstacles along its path, with the boundary volume
+                                  of each obstacle detectable via onboard sensors. For clarity, the model of the k-th obstacle is
+                                  defined as follows:
+                                                                                x − xk 2s1   y − yk 2s2
+                                                             Γk (ξ i , ξ k ) = ( i       ) +( i       )                       (2)
+                                                                                a1 + h k     a2 + h k
+                                              h       iT                                                h         iT
+                                  where ξ i = xi yi ∈ R2 is the position of the i-th ASV, and ξ k = xk yk ∈ R2 is the
+                                  centre position of the k-th obstacle, hk is the safety threshold, a1 and a2 define the axial
+                                  lengths of the obstacle, and s1 and s2 define its shape. The convex region enclosed by
+                                  this function can model most convex obstacles, whereas large or concave obstacles can be
+                                  represented by combining multiple such functions.
+
+                                  Lemma 1. The function Γk (ξ i , ξ k ) maps, R2 to R, is continuous over its domain of definition, and
+                                  increases monotonically with the distance between the ASV and the obstacle centre.
+
+                                  Lemma 2. By construction, when an ASV is inside the obstacle or its threat zone, function Γk < 1;
+                                  when the ASV is on the surface of the obstacle or its threat zone, function Γk = 1; when the ASV is
+                                  outside the obstacle or its threat zone, function Γk > 1.
+
+
+                                  2.3. Affine Formation
+                                       In R2 , an ASV formation is defined as a graph (G , Ξ) with configuration Ξ, where
+                                  the i-th vertex corresponds to the position ξ i of the i-th ASV. Let the nominal formation
+                                                                                   h       iT
+                                  configuration of the graph be D, where D = Dl , D f         = [ D1 , . . . , D N ] T ∈ R2N ; Dl and
+                                  D f are the nominal configurations of the leaders and followers, respectively. Then, the
+                                  desired formation is expressed as follows:
+                                                                        O     
+                                                               Ξ∗ (t) = IN
+                                                                                        O
+                                                                           A(t) D + 1 N   b(t)                                       (3)
+                                                                                        N
+                                  where IN is the N-dimensional identity matrix; is the operator representing the Kronecker
+                                  product; 1 N ≜ [1, . . . , 1] T ∈ R N ; A(t) and b(t) are affine transformation matrices, which
+                                  enable scaling, rotation, translation, and shearing of the formation. The desired position of
+                                  the i-th ASV is ξ i∗ = A(t) Di + b(t).
+
+                                  Definition 1 (Zhao [23]). In graph (G , D ), edge (i, j) corresponds to stress ωij ∈ R, edge
+                                  ( j, i ) corresponds to stress ω ji , ωij = ω ji , and the stresses corresponding to the edges satisfy
+                                  ∑ ωij D j − Di = 0. Let Ω be the stress matrix composed of the stresses corresponding to the
+                                                   
+
+                                  edges. Then, the stress matrix satisfies the following:
+                                                                                        
+                                                                               Ω
+                                                                                   O
+                                                                                       I2 D = 0                                      (4)
+
+
+
+
+                                                                                                    https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                         5 of 25
+
+
+                                                                            
+                                                                            
+                                                                                 0           i ̸= j, (i, j) ∈
+                                                                                                             /G
+                                                                  [Ω]ij =       −ωij          i ̸= j, (i, j) ∈ G                           (5)
+                                                                              ∑m̸=i,j ωim
+                                                                            
+                                                                                                   i=j
+                                  where Ω
+                                            N
+                                                I2 is set as follows:
+                                                                                          "               #
+                                                                                         Ωll       Ωl f
+                                                                        Ω       I2 = Ω =
+                                                                            O
+                                                                                                                                           (6)
+                                                                                         Ωfl       Ωf f
+
+
+                                  Definition 2 (Zhao [23]). For a desired formation Ξ* obtained via affine transformation
+                                  of the formation (G , D), the desired configuration Ξ*f of the followers can be uniquely
+                                  determined by the desired configuration Ξ*l of the leader as follows:
+
+                                                                                        −1
+                                                                             Ξ∗f = −Ω f f Ω f l Ξ∗l                                        (7)
+
+                                  where Ξ∗f determines the desired position of each follower.
+
+                                  Assumption 1 (Zhao [23]). In d-dimensional space, the leaders must span Rd affinely, that is, the
+                                  number of partially collinear leaders must be at least d + 1.
+                                  Assumption 2 (Zhao [23]). The nominal configuration admits a semi-definite stress matrix
+                                  satisfying rank (Ω) = N − d − 1, ensuring the equivalence between the null-space of the stress
+                                  matrix and the affine transformation space.
+
+                                  2.4. Guidance Objectives
+                                      During formation manoeuvres, the convergence objective for safe guidance of the
+                                  multi-ASV system is defined as follows:
+
+                                                                                  lim ηi = ηi∗                                             (8)
+                                                                                  t→∞
+
+                                       During formation manoeuvres, the safe guidance constraints of the multi-ASV system
+                                  are as follows:
+                                  1.   Maintain safe distance from static and dynamic obstacles:
+
+                                                                             ∥ξ i − ξ k ∥ > a + hk                                         (9)
+
+                                  2.   Maintain safe distance from neighbouring vessels:
+
+                                                                                  ξi − ξ j > hj                                           (10)
+
+                                  where h j is the safety threshold between the ASV and the j-th neighbouring vessel.
+
+                                  Remark 2. It is assumed that the positions of both static/dynamic obstacles and neighbouring
+                                  vessels can be accurately acquired in real time.
+
+
+                                  3. IVM-Based Obstacle Avoidance Design
+                                  3.1. Obstacle Avoidance Formulation
+                                      During manoeuvre missions, the motion strategy of an ASV is governed by the
+                                  requirement of asymptotic convergence to its desired position. To meet this objective, the
+                                  speed vector of the ASV is constrained to align with the vector from its current position to
+
+
+
+
+                                                                                                          https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                                                         6 of 25
+
+
+
+                                  the desired position. Accordingly, the initial speed vector Ui for the i-th ASV is preliminarily
+                                  defined as follows:
+                                                                                                                                                           T
+                                                                                          Vi ( xi∗ − xi )                       Vi (yi∗ −yi )
+                                                                              
+                                                                    Ui =          q
+                                                                                                2                2
+                                                                                                                        q
+                                                                                                                                      2                2                  (11)
+                                                                                      ( xi∗ − xi ) +(yi∗ −yi )              ( xi∗ − xi ) +(yi∗ −yi )
+                                                         h               iT
+                                  where ξ i∗ =               xi∗   yi∗
+                                                             ∈ R2 is the desired position of the i-th ASV; Vi is the speed
+                                                                     p
+                                  magnitude of the i-th ASV, Vi = ui 2 + vi 2 .
+                                        The presence of obstacles poses a significant threat to manoeuvrability. The core
+                                  principle of obstacle avoidance algorithms is to dynamically adjust the motion of an agent
+                                  to remain outside obstacle threat zones while satisfying motion constraints. Following this
+                                  principle, the proposed obstacle avoidance scheme modifies the initial velocity vector Ui
+                                  in a computationally efficient manner to suppress motion tendencies toward threat zones,
+                                  thereby ensuring safe navigation.
+                                        First, the component Uinor of the initial speed vector Ui in the surface normal direction
+                                  of the k-th obstacle and its threat zone is extracted as follows:
+
+                                                                                                                 nk nkT Ui
+                                                                                                    Uinor =                                                               (12)
+                                                                                                                     nkT nk
+
+                                  where the column vector nk is the surface normal vector of the k-th obstacle and its threat
+                                                                                              ∂Γ T
+                                                                                      h           i
+                                  zone. According to Lemma 1 and Equation (2), nk = ∂xk ∂yk . The outer product nn T
+                                                                                        ∂Γ
+                                                                                          i     i
+                                  forms a one-dimensional subspace spanned by the vector nk .
+
+                                  Theorem 1. Equation (12) essentially extracts and scales the component of the initial speed
+                                  vector Ui in the direction of vector nk , and thus yields the component of the initial speed vector in
+                                  the normal direction of the boundary volume of the obstacle.
+
+                                                nkT
+                                  Proof.    q            Ui is the inner product (a scalar) between two vectors. The result is the pro-
+                                                nkT nk
+                                  jection length of Ui onto the unit vector aligned with nk .                                         q nk      denotes the normalisation
+                                                                                                                                       nkT nk
+                                                                                                                                                                       nk nkT Ui
+                                  of vector nk . The result is a unit vector in the same direction as nk . The product                                                  nkT nk
+                                  between the above scalar and vector is a unit vector aligned with nk . It is then scaled by the
+                                  projection length of the initial speed vector Ui on the unit vector in the same direction as nk .
+                                  Because the column vector nk is the surface normal vector of the k-th obstacle and its threat
+                                          nk nkT Ui
+                                  zone,    nkT nk
+                                                      expresses the component of the initial speed vector Ui in the surface normal
+                                  direction of the obstacle and its threat zone. □
+
+                                       Based on the mathematical relationship described in Equation (12), effective obstacle
+                                  avoidance requires real-time interference with the initial speed vector Ui to suppress its
+                                  tendency to move toward the k-th obstacle and its threat zone. Specifically, when a collision
+                                  risk is detected, the component Uinor should be appropriately reduced. The geometric
+                                  schematic of the proposed obstacle avoidance scheme is shown in Figure 1.
+
+
+
+
+                                                                                                                                          https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                                  7 of 25
+
+
+
+
+                                  Figure 1. Schematic of IVM-based obstacle avoidance.
+
+                                        Based on this concept, the interference vector is formulated as follows:
+
+                                                                             U i = Mk Ui                                                             (13)
+
+                                                                                        σk nk nkT
+                                                                          Mk = I −                                                                   (14)
+                                                                                         nkT nk
+
+                                  where Mk is the interference matrix corresponding to the k-th obstacle, U i is the post-
+                                  interference velocity vector of the i-th ASV, and σk is the reaction coefficient. According to
+                                  Lemma 2, σk is given as follows:
+                                                                 
+                                                                 
+                                                                              1                      Γk < 1
+                                                          σk =     αΓk 3 + βΓ k 2 + γΓk + δ         1 ≤ Γk ≤ ρ                                       (15)
+                                                                 
+                                                                              0                      Γk > ρ
+
+                                        Here, Γk = 1 indicates that the ASV is located on the surface of the obstacle and
+                                  within its threat zone. The parameter ρ is the reaction threshold, such that the obstacle
+                                  interferes with the speed vector of the ASV when Γk ≤ ρ. To ensure that σk is continuously
+                                  differentiable over its domain, the polynomial coefficients α, β, γ and δ must satisfy the
+                                  condition that the derivative of σk is zero at the endpoints of the interval [1, ρ]. Accordingly,
+                                  α, β, γ, and δ are obtained as the solutions of the following system of linear equations:
+                                                                                          
+                                                                     1     1      1    1 α        1
+                                                                   3      2      1    0  β  0
+                                                                                             
+                                                                                          =                                                     (16)
+                                                                                                   
+                                                                   3
+                                                                  ρ      ρ2      ρ    1  γ  0
+                                                                    3ρ2   2ρ      1    0 δ        0
+
+                                                                              2              3( ρ +1)              6ρ                 ρ2 ( ρ −3)
+                                        Solving the system yields: α =             ,   β=−            ,   γ=            ,   and δ =              .
+                                                                          ( ρ −1)3           ( ρ −1)3          ( ρ −1)3                ( ρ −1)3
+                                      At this stage, the speed vector U i derived from Equation (13) possesses the following
+                                  two key properties:
+                                  (1)   The speed vector U i ensures collision avoidance between the ASV and obstacles.
+                                  (2)   The speed vector U i guides the ASV to asymptotically converge to its desired position.
+                                        The proofs of these two properties are presented in detail in Section 3.2.
+
+
+
+
+                                                                                                          https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                        8 of 25
+
+
+
+                                  3.2. Singularity Handling and Extension to Multiple Dynamic Obstacles
+                                       This section addresses two types of singularities in the proposed obstacle avoidance
+                                  scheme—local extrema and excessive interference—and presents an extension for handling
+                                  multiple dynamic obstacles.
+                                       First, the local extrema problem occurs when the initial speed vector Ui is collinear
+                                  with the normal vector nk . In this degenerate case, the normal component Uinor of Ui along
+                                  nk is equal to Ui itself (i.e., Ui = Uinor ). When the ASV is located on the surface of an
+                                  obstacle and within its threat zone, the computation in Equation (13) results in U i = 0,
+                                  causing the ASV to become completely stagnant. To resolve this, an offset is introduced
+                                  into the interference matrix Mk , which is then updated as follows:
+
+                                                                                   σk (nk + ιτk )nkT
+                                                                     Mk = I −                                                            (17)
+                                                                                         nkT nk
+
+                                                                                                                     ∂Γk T
+                                                                                                 h                       i
+                                                                                                    ∂Γ
+                                  where τk is the perpendicular offset of the k-th obstacle, τk = − ∂yk              ∂xi   ;   ι is the offset
+                                                                                                                 i
+                                  coefficient, ι ∈ [−1, 1]. The degree and direction of the offset can be adjusted by tuning
+                                  the magnitude of the direction coefficient. This offset prevents the ASV from coming to a
+                                  complete stop when located on the surface of an obstacle or within its threat zone.
+                                        However, an excessive interference problem arises when the component Uinor is sup-
+                                  pressed indiscriminately. While the obstacle avoidance scheme is intended to reduce
+                                  harmful components directed toward the obstacle, it also unintentionally suppresses bene-
+                                  ficial components directed away from it. This leads to manoeuvring delays in the trailing
+                                  region of the obstacle—an effect that can be intuitively described as “adhesion” between
+                                  the ASV and the obstacle, as illustrated in Figure 2. This “adhesion” is particularly detri-
+                                  mental in dynamic obstacle scenarios. To address this, the interference matrix Mk should
+                                  differentiate the suppression applied to different components. Thus, the interference matrix
+                                  Mk is updated as follows:
+                                                                                σk (nk + ιτk )nkT
+                                                                  Mk = I − χ k                                            (18)
+                                                                                     nkT nk
+                                                                               (
+                                                                                   1   nkT Ui < 0
+                                                                        χk =                                                             (19)
+                                                                                   0   nkT Ui ≥ 0
+
+
+
+
+                                  Figure 2. Schematic of the excessive interference problem.
+
+                                       Here, χk is the discrimination coefficient for the k-th obstacle. Its value of χk is
+                                  determined by the sign of the inner product between the initial speed vector Ui and the
+                                  surface normal vector nk . Using the above formulation, the ASV–obstacle “adhesion” issue
+
+
+
+                                                                                                       https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                  9 of 25
+
+
+
+                                  caused by excessive interference can be mitigated. Finally, a complete expression for the
+                                  interference matrix Mk is obtained.
+                                       To demonstrate that both types of singularities are effectively resolved, and to verify
+                                  the two properties described in Section 3.1, the following theorems are proposed along
+                                  with their proofs.
+
+                                  Theorem 2. The speed vector U i ensures collision avoidance between the ASV and an obstacle.
+
+                                  Proof. To guarantee collision avoidance, it is sufficient to show the impenetrability of the ob-
+                                  stacle. Assume that the initial speed vector Ui contains a component Uinor = −Cnk , C ∈ R+
+                                  directed into the obstacle, along with other orthogonal components. From Equation (13),
+                                  the interfered component Uinor becomes:
+
+                                                                     Cσk (nk + ιτk )nkT nk
+                                             Mk Uinor = −Cnk + χk                            = −Cnk + χk Cσk (nk + ιτk )           (20)
+                                                                             nkT nk
+
+                                        When the ASV is on the obstacle or within the threat zone, Equation (15) yields
+                                  σk = 1, and because component Uinor points into the obstacle, we have χk = 1. It can be
+                                  thus inferred that −Cnk + χk Cσk (nk + ιτk ) = −Cnk + Cnk + Cιτk = Cιτk . Because τk is
+                                  orthogonal to nk , the speed component directed into the obstacle becomes zero, thereby
+                                  satisfying the impenetrability of the obstacle. □
+
+                                  Theorem 3. The speed vector U i guides the ASV to asymptotically converge to the desired position.
+
+                                  Proof. When the ASV is far from the obstacle, we have Γk → ∞ > ρ . From Equation (15),
+                                  it can be inferred that σk = 0. Thus, U i = Ui , satisfying the requirement for asymptotic
+                                  convergence to the desired position. □
+
+                                  Theorem 4. The proposed scheme eliminates the local extrema problem caused by collinearity
+                                  between the initial speed vector Ui and the normal vector nk .
+
+                                  Proof. When the initial speed vector Ui is collinear with the normal vector nk (i.e., Ui is fully
+                                  composed of vectors directed into the obstacle), the derivation mirrors that in Theorem 2,
+                                  ultimately yielding U i = Cιτk ̸= 0. Therefore, the local extrema issue is effectively avoided. □
+
+                                  Theorem 5. The obstacle avoidance scheme prevents excessive interference.
+
+                                  Proof. Assume the initial speed vector Ui includes a speed component Uinor = Cnk
+                                  directed away from the obstacle, along with orthogonal components. Then, we have
+                                                        Cσk (nk +ιτk )nkT nk
+                                  Mk Uinor = Cnk − χk         nkT nk
+                                                                             . Because Uinor is directed away from   the obstacle, we
+                                  have χk = 0, and   therefore, Mk Uinor = Cnk . This indicates that the speed
+                                                                                                            component Uinor
+                                  is unaltered, thereby confirming that excessive interference is avoided. □
+
+                                        The feasibility of the IVM in single-obstacle scenarios has now been demonstrated.
+                                  For multi-obstacle environments, an extension is required that strictly maintains the impen-
+                                  etrability constraint for each obstacle while assigning weights based on threat levels. The
+                                  total interference matrix is formulated as follows:
+                                                                                  K
+                                                                          M=     ∑ Wk Mk                                           (21)
+                                                                                k =1
+
+
+
+
+                                                                                                   https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                           10 of 25
+
+
+                                                                 (
+                                                                                       1                       K=1
+                                                          Wk =                        (1−σi −ε i )                                           (22)
+                                                                     ∏iK=1,i̸=k (1−σi −ε i )+( 1−σk −ε k )
+                                                                                                               K ̸= 1
+
+                                  where M is the total interference matrix of K obstacles; Wk is the weight of the k-th obstacle;
+                                  ε is a decay parameter, ε ∈ R, ε ≥ 0. The decay parameter can be dynamically adjusted
+                                  based on obstacle threat levels, normally with support from intelligent decision algorithms.
+                                  In this study, it is assumed that ε → ∞ (Γk > ρ), ε = 0 (Γk ≤ ρ). Note that Wk is a positive
+                                  scalar value bounded between 0 and 1. When the ASV is on the surface of the k-th obstacle
+                                  or its threat zone, we have Wk = 1, Wi = 0. This property ensures that, when the ASV is
+                                  on the surface of the k-th obstacle or its threat zone, M = Mk . According to Theorem 2,
+                                  the obstacle must be impenetrability. As the ASV moves from one obstacle to another,
+                                  the weights vary continuously between 0 and 1, thereby preserving the impenetrability of
+                                  each obstacle.
+                                        To improve avoidance performance for dynamic obstacles, the initial speed vector Ui
+                                  is adjusted based on the speed vectors of obstacles. Considering multiple obstacles, the
+                                  final expression for the speed vector of ASV is given as follows:
+
+                                                                        U i = M (Ui − vΓ ) + vΓ                                              (23)
+
+                                                                                 K            vΓ
+                                                                        vΓ =    ∑ Wk e(1−σkk)/λk                                             (24)
+                                                                                k =1
+
+                                       Here, vΓ is the total speed vector of all obstacles, vΓk is the speed vector of the k-th
+                                  obstacle, and λk is a constant associated with the k-th obstacle.
+                                       This section completes the description of the IVM for obstacle avoidance in environ-
+                                  ments with multiple dynamic obstacles. Based on this strategy, the next section presents a
+                                  safe guidance scheme for manoeuvring a formation of multiple ASVs.
+
+                                  4. Design of Guidance Algorithm
+                                         A virtual leader strategy is adopted to enhance formation stability. A formation tracker
+                                  ensures that virtual leaders move synchronously with their desired positions. Using an
+                                  affine transformation, time-varying formation configurations are achieved. As described in
+                                  Definitions 1 and 2, the desired positions Ξ∗f of the followers can be computed in real time.
+                                         To track the desired positions effectively, a tracking error model is established. For the
+                                  i-th ASV, a local Serret–Frenet (SF) coordinate system is defined, with its desired position
+                                  ξ i∗ as the origin and the motion direction φi∗ as the positive X-axis, as shown in Figure 3.
+                                                                                                                  h              iT
+                                  In this coordinate system, the pose of the i-th ASV is expressed as ηist = xist yist φist .
+                                  Accordingly, Equation (8) is mapped into the SF coordinate system as follows:
+
+                                                                               lim x st ≤ ex
+                                                                             
+                                                                              t→∞ i
+                                                                             
+                                                                             
+                                                                                lim yst ≤ ey                                                 (25)
+                                                                              t→∞ i
+                                                                              lim φst ≤ e
+                                                                             
+                                                                                     i     φ
+                                                                                t→∞
+
+                                  where ex , ey , e φ > 0 are positive constants approaching zero. To satisfy the constraints
+                                  in Equation (25), a course guidance law and a speed magnitude guidance law must be
+                                  designed for each ASV.
+
+
+
+
+                                                                                                             https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                          11 of 25
+
+
+
+
+                                  Figure 3. Schematic of the Serret–Frenet coordinate system.
+
+                                  4.1. Design of Course Guidance
+                                       For ASVs, particularly underactuated ASVs, course guidance design must avoid
+                                  abrupt heading changes and sharp turns. For example, under the preliminary guidance
+                                  speed vector derived from Equation (11), an ASV that overshoots its desired position may
+                                  require a large heading correction (e.g., a U-turn) to return—an occurrence particularly
+                                  common in time-varying formation configurations. To strictly satisfy the constraints on
+                                  surge error ey and heading error e φ defined in Equation (25), the following course guidance
+                                  law is proposed:                   
+                                                                      tan−1 ( yist )  xist ≤ − x0st
+                                                               st               xist
+                                                              φi =                                                         (26)
+                                                                     tan−1 (Λ yst ) x st > − x st
+                                                                                 i i    i        0
+
+                                       Here, x0st > 0 is a constant and Λi is a parameter to be optimised. Given that the
+                                  continuity of commands significantly influences their practical execution, φist must be
+                                  continuously differentiable throughout its domain and therefore satisfy the following
+                                  mathematical constraint:
+                                                               
+                                                                        lim φist =             lim φst
+                                                                                           st →− x st +0 i
+                                                               
+                                                                xst →−
+                                                               
+                                                                          x  st −0       x
+                                                               
+                                                                    i       0             i       0
+                                                                                 dφist                   dφist
+                                                               
+                                                               
+                                                                       lim         dx  =       lim        dx          (27)
+                                                                xist →− x0st −0         xist →− x0st +0
+                                                                                 dφist                   dφist
+                                                               
+                                                               
+                                                                lim               dy =        lim
+                                                               
+                                                               
+                                                                                                         dy
+                                                                   xist →− x0st −0    xist →− x0st +0
+
+
+                                       The parameter Λi in Equation (26) can be determined based on the continuously
+                                  differentiable condition imposed by Equation (27). Under this condition, Λi is necessarily a
+                                  function of xist . Specifically, by taking the partial derivative of Equation (26) at xist → − x0st
+                                                                                                                                  xist
+                                  and substituting it into Equation (27), the expression for Λi can be solved as Λi = −                  2   − x2st .
+                                                                                                                                  x0st            0
+                                  Figure 4 presents the function graph of Equation (26) along with the corresponding vector
+                                  field in the ST coordinate system.
+                                        As shown in Figure 4, Equation (26) is smooth and continuously differentiable within
+                                  its domain. The proposed guidance law ensures that the ASV asymptotically converges to
+                                  a state aligned and collinear with the motion direction φi∗ of its desired position ξ i∗ , that is,
+                                  lim yist ≤ ey , lim φist ≤ e φ . Accordingly, the desired heading of the i-th ASV is defined as
+                                  t→∞            t→∞
+                                  φid =  φi∗ + φist . In obstacle environments, this desired heading is not constrained by obsta-
+                                                                                                                h             iT
+                                  cles. It must therefore be converted into a unit initial speed vector Ui = cosφid sinφid .
+
+
+
+
+                                                                                                        https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                          12 of 25
+
+
+
+                                  Substituting this vector into the IVM-based obstacle constraint in Equation (23), the cor-
+                                                                                                                 U iy
+                                  rected desired heading can then be expressed as φid = tan−1                    U ix
+                                                                                                                      .
+
+
+
+
+                                        (a)                                                           (b)
+
+                                  Figure 4. Function graph of Equation (26) (a) and its mapped vector field (b).
+
+                                       To ensure effective convergence of the ASV to the corrected desired heading φid while
+                                  also constraining the yaw rate ri , a control Lyapunov function is designed as Li1 = 21 eiφ
+                                                                                                                           2 ,
+
+                                  from which the stability condition for yaw rate control is derived as follows:
+                                                                      .                 .d
+                                                                     Li1 = eiφ (ri − φi ) ≤ λi1 Li1                                         (28)
+
+                                  where eiφ = φi − φid ; λi1 is a parameter to be optimised.
+                                        Considering the constraint in Equation (28), the Quadratic Programming (QP) con-
+                                  troller of the yaw rate is constructed as follows:
+                                                                                             (              .d
+                                                               1
+                                                                                       s.t. eiφ (ri − φi ) ≤ λi1 Li1
+                                                                     
+                                                       min ri2 + λ2i1 + li1 λi1                                                             (29)
+                                                       ri ,λi1 2                              ri min ≤ ri ≤ ri max
+
+                                  where ri min , ri max are the lower and upper bounds of ri , respectively; li1 is a positive constant.
+
+                                  Lemma 3. For all Li1 > 0, if the set [ri min , ri max ] is non-empty, then Equation (29) has a
+                                  unique solution.
+
+                                  Proof. Let any ri ∈ [ri min , ri max ], and define
+                                                                                                 .d
+                                                                                eiφ (ri − φi )
+                                                                          λi1 =
+                                                                                      Li1
+
+                                  where Li1 ̸= 0. It is easy to infer that λi1 , ri satisfy the constraints in Equation (29). Given
+                                  that Equation (29) defines a strictly convex quadratic programming problem, convex
+                                  optimisation theory guarantees the existence of a unique feasible solution.
+                                        Thus, the QP-based yaw rate controller generates the yaw rate command signal for
+                                  the i-th ASV. □
+
+
+                                  4.2. Design of Speed Magnitude Guidance
+                                        In formation navigation scenarios, the motion states (including heading and speed)
+                                  of ASVs tend to be unified. Conventional obstacle avoidance strategies, designed for
+                                  static or dynamic obstacles, have notable limitations in maintaining safe inter-vessel
+                                  distances—particularly under time-varying formation configurations. These limitations
+
+
+                                                                                                            https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                                 13 of 25
+
+
+
+                                  often lead to inaccurate avoidance decisions, unnecessary detours, and redundant manoeu-
+                                  vres, which in turn reduce formation stability.
+                                       To enhance formation stability during cooperative obstacle avoidance and minimise
+                                  unnecessary manoeuvres while optimising voyage efficiency, a speed magnitude-based
+                                  cooperative obstacle avoidance strategy is proposed. This strategy constrains the distances
+                                  between each ASV and its neighbours. Accordingly, for each neighbouring ASV in the for-
+                                                                                                        2
+                                  mation, a corresponding Control Barrier Function Li2 = 12 ( ξ i − ξ j − h2j ) is constructed,
+                                  from which the constraint condition for inter-vessel safety distance is derived as follows:
+
+                                                  .            h                         iT            h                   iT
+                                                  Li2 = Vi eijT cosφi            sinφi        − Vj eijT cosφ j    sinφ j        ≥ −λi2 Li2         (30)
+
+                                  where eij = ξ i − ξ j and λi2 are tuneable parameters. This constraint ensures that the
+                                  distance between the i-th ASV and its neighbouring vessels remains strictly above the
+                                  safety threshold, thereby preventing collisions during formation transformations.
+                                       In adjusting the speed magnitude, it is also necessary to satisfy the sway and surge
+                                  error constraints ex and ey defined in Equation (25), ensuring that the ASV asymptotically
+                                  convergesto its desired
+                                                          position. To achieve this, a control Lyapunov function is designed
+                                                 2              2
+                                  as Li3 = 12 xist + yist            , from which the position convergence stability constraint is derived
+                                  as follows:
+                                                                    .                               
+                                                                    Li3 = Vi xist cosei + yist sinei − xist Vi∗ ≤ λi3 Li3
+                                                                                      φ            φ
+                                                                                                                                                   (31)
+
+                                  where ei = φid − φi∗ ; Vi∗ is the motion speed of the desired position; λi3 is a parameter to
+                                          φ
+
+                                  be optimised.
+                                       Based on the constraints in Equations (30) and (31), the speed magnitude QP controller
+                                  is designed as follows:
+                                                                                                                    
+                                                                  1                                    1
+                                                                    (Vi − Vi∗ )2 + λ2i3 + li3 λi3 + ∑ λ2i2 + li2 λi2
+                                                                                       
+                                                       min
+                                                     Vi ,λi2 ,λi3 2                                    2
+                                                                                                                 T
+                                                                                sinφi ] T − Vj eijT cosφ j sinφ j ≥ −λi2 Li2
+                                                            
+                                                                 T
+                                                                                                   
+                                                            Vi eij [cosφi
+                                                            
+                                                                                           φ            φ
+                                                     s.t.                      Vi xist cosei + yist sinei ≤ λi3 Li3                                (32)
+                                                            
+                                                                                       Vi min ≤ V i ≤ Vi max
+                                                            
+
+                                  where Vi min , Vi max are the lower and upper limits of Vi , respectively; li2 , li3 are positive
+                                  constants.
+
+                                  Lemma 4. For all Li2 > 0, Li3 > 0, if the set [Vi min , Vi max ] is non-empty, then Equation (32) has
+                                  a unique solution.
+
+                                  Proof. Let any V i ∈ [Vi min , Vi max ], and define
+                                                                                h                 iT            h                    iT
+                                                                        −Vi eijT cosφi    sinφi        + Vj eijT cosφ j     sinφ j
+                                                            λi2 =
+                                                                                                    Li2
+                                                                                                               
+                                                                                                 φ            φ
+                                                                                     Vi xist cosei + yist sinei
+                                                                             λi3 =
+                                                                                                    Li3
+                                  where Li2 ̸= 0, Li3 ̸= 0. It is easy to infer that λi2 , λi3 , V i satisfy the constraints in
+                                  Equation (32). As Equation (32) formulates a strictly convex quadratic programming
+                                  problem, convex optimisation theory ensures the existence of a unique feasible solution.
+                                      Thus, the QP-based speed magnitude controller generates the speed magnitude com-
+                                  mand signal for the i-th ASV. □
+
+
+
+                                                                                                                   https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                               14 of 25
+
+
+
+                                  5. Simulation
+                                       This section verifies the effectiveness of the proposed safe manoeuvring guidance
+                                  strategy for formation control through numerical simulations. Based on Assumption 1
+                                  and considering the manoeuvring stability of the formation, a formation system of seven
+                                  ASVs is constructed, consisting of three virtual leaders that disregard obstacle avoidance
+                                  and four followers. Specifically, the leaders maintain a time-varying formation through
+                                  a formation tracker. The followers calculate their desired positions based on the leaders’
+                                  states and utilise the proposed guidance strategy to track these positions.
+                                       The formation information topology and the nominal configuration are shown
+                                  in Figure 5.
+
+
+
+
+                                  Figure 5. The formation information topology and the nominal configuration.
+
+                                       The initial poses of the virtual leaders are defined as follows:
+                                       η1l = [350 m, 500 m, 0 rad]T , η2l = [375 m, 465 m, −3 rad]T , η3l = [380 m, 515 m, 3 rad]T .
+                                       The initial poses of the followers are defined as follows:
+                                         f                            f                               f
+                                       η1 = [407 m, 452 m, 3 rad]T , η2 = [409 m, 510 m, 2.9 rad]T , η3 = [418 m, 470 m, −2.5 rad]T ,
+                                   f
+                                  η4 = [417 m, 539 m, 2.1 rad] T .
+                                        To verify the performance of the proposed safe guidance strategy in multi-obstacle
+                                  environments, the simulation parameters in this study are configured based on the dynamic
+                                  characteristics of a small ASV with a length of 3.5 m. The initial speed magnitude for all
+                                  ASVs is Vi = 0 m/s, with an admissible range of [0.5, 6] m/s; the initial yaw rate is
+                                  ri = 0 rad/s, with an admissible range of [−1.04, 1.04] rad/s. The formation sails along a
+                                  preset route at a cruise speed of 2 m/s.
+                                        The main obstacle avoidance and guidance parameters are set as follows:
+                                        IVM obstacle avoidance parameters: Reaction threshold ρ = 1.5, λ = 2;
+                                        Guidance parameters: x0st = 5, li1 = 0.1, li2 = 0.1, li3 = 1;
+                                        The safety threshold between ASVs, static and dynamic obstacles, and neighbouring
+                                  vessels is set to 7 m.
+                                        These parameters are determined based on the typical maneuvering capabilities of
+                                  a 3.5 m vessel. The reaction threshold ρ is matched with the cruise speed and maximum
+                                  turning capability to ensure sufficient space and time for completing a turn after encoun-
+                                  tering an obstacle. The maximum yaw rate of ±1.04 rad/s reflects the typical agility of
+                                  this class of vessel. Selecting twice the vessel length (7 m) as the safety distance balances
+                                  collision-avoidance requirements with formation compactness. This study focuses on
+                                  verifying the performance of the proposed strategy under the given feasible parameters;
+                                  systematic optimization of the parameters can serve as a key direction for future work.
+
+
+
+                                                                                                 https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                15 of 25
+
+
+
+                                       The stress matrix required to compute the desired positions of followers can be calcu-
+                                  lated as follows:
+                                                                                                          
+                                                            0.753707 −0.068518 −0.274075             0
+                                                         −0.068518 0.753707            0       −0.274075
+                                                  Ωf f = 
+                                                                                                          
+                                                         −0.274075                 0.274075 −0.137037
+                                                                                                           
+                                                                           0
+                                                                0      −0.274075 −0.137037 0.274075
+                                                                                                  
+                                                                    0.137037    −0.548150     0
+                                                                  0.137037         0     −0.548150
+                                                           Ωfl   =
+                                                                                                  
+                                                                                                   
+                                                                       0           0     0.137037 
+                                                                        0       0.137037      0
+                                       The information on obstacles is configured as follows:
+                                                                                                          h          iT
+                                       The positions of static obstacle centres are defined as ξ 1obs = 100 220 , ξ 2obs =
+                                  h          iT          h          iT
+                                    220 310 , ξ 3obs = 355 143 . The speeds of dynamic obstacles are set to 1.8 and
+                                  1.9 m/s, with trajectories crossing the navigation area of the ASV formation.
+                                       The simulation results of the proposed safe manoeuvring guidance strategy are shown
+                                  in Figures 6–12. Figure 6 illustrates the complete formation manoeuvring process in a
+                                  representative sea-area scenario, covering several key stages: formation establishment,
+                                  transformation, large-angle turning, passage through narrow waterways, and avoidance of
+                                  both static and dynamic obstacles. In the figure, grey trajectories denote the virtual leaders,
+                                  blue trajectories indicate the followers, and red trajectories represent dynamic obstacles.
+                                  Figures 7 and 8 present the yaw rate and speed magnitude guidance signals of the followers
+                                  under the proposed strategy, and Figure 9 shows their tracking errors. Figures 10–12 depict
+                                  the distances between followers and the nearest static obstacle, dynamic obstacle, and
+                                  neighbouring vessel, respectively, as achieved under the proposed obstacle and collision
+                                  avoidance strategy.
+
+
+
+
+                                  Figure 6. Formation manoeuvre trajectories of the proposed strategy in this paper.
+
+
+
+
+                                                                                                  https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                  16 of 25
+
+
+
+
+                                  Figure 7. Yaw rate signals of followers.
+
+
+
+
+                                  Figure 8. Speed amplitude signals of followers.
+
+
+
+
+                                  Figure 9. Tracking errors of followers.
+
+
+
+
+                                                                                    https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                   17 of 25
+
+
+
+
+                                  Figure 10. Distance of followers to nearest static obstacle.
+
+
+
+
+                                  Figure 11. Distance of followers to nearest dynamic obstacle.
+
+
+
+
+                                  Figure 12. Distance of followers to nearest neighbouring vessel.
+
+                                      As shown in Figure 6, under the proposed guidance strategy, the ASV formation
+                                  rapidly converges to the desired configuration and remains stable during large-angle
+                                  manoeuvres and formation transformations. When passing through narrow areas, the
+
+
+                                                                                                     https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                            18 of 25
+
+
+
+                                  formation compresses into a collinear shape to traverse the corridor; afterwards, the con-
+                                  figuration gradually restores to its preset state. At the same time, the followers effectively
+                                  avoid both static and dynamic obstacles and successfully return to the desired configura-
+                                  tion. As illustrated in Figures 7 and 8, under the proposed guidance strategy, the speed
+                                  magnitudes Vi and yaw rates ri of the followers remain bounded, with the speed amplitude
+                                  largely maintained around the predefined value of 2 m/s. Under the constraints of the
+                                  CBF, when collision risks arise between a follower and its neighboring vessels, the follower
+                                  decelerates or accelerates appropriately to better maintain a safe inter-vessel distance. As
+                                  further demonstrated in Figure 12, the distances between followers and their neighbors are
+                                  strictly kept beyond the specified safety threshold of 7 m. To clearly observe the collision
+                                  avoidance performance with respect to static obstacles, Figure 10 maps the distance be-
+                                  tween each follower and its closest static obstacle according to Equation (2). In accordance
+                                  with Lemma 2, the obstacle avoidance condition is satisfied when Γ ≥ 1. As shown in
+                                  Figure 10, the proposed obstacle avoidance strategy ensures that the distance to the nearest
+                                  static obstacle always remains greater than the designated safety margin, confirming the
+                                  effectiveness of the approach. Similarly, results in Figure 11 clearly show that the distance
+                                  from each follower to the center of the nearest dynamic obstacle remains beyond the safety
+                                  threshold of 7 m, further validating the robustness of the avoidance strategy. Moreover,
+                                  the tracking error curves in Figure 9 demonstrate that the followers achieve satisfactory
+                                  tracking performance with bounded errors. Even after executing obstacle avoidance ma-
+                                  neuvers, the tracking errors converge rapidly, which attests to the overall effectiveness and
+                                  reliability of the proposed guidance strategy.
+                                        To verify the comprehensive performance advantages of the proposed safe guidance
+                                  strategy in multi-obstacle environments, comparative simulation experiments were con-
+                                  ducted under the same conditions as those in Figure 6. The method proposed in this paper
+                                  belongs to a local reactive obstacle avoidance framework that does not require a global en-
+                                  vironmental model and relies on real-time sensor information, with its core design objective
+                                  being to achieve lightweight, low-computational-cost real-time motion planning. Therefore,
+                                  to ensure a fair and focused comparison within the same methodological paradigm, the
+                                  experiment selects two representative strategies that also belong to this classical framework
+                                  as benchmarks: a formation obstacle avoidance strategy based on the Interfered Fluid
+                                  Dynamical System (IFDS) [35–38] and a formation obstacle avoidance strategy based on the
+                                  APF method [39]. Neither of these comparative methods employs the distance constraint
+                                  mechanism based on CBF, and neighboring vessels are treated as dynamic obstacles during
+                                  collision avoidance. This comparative design aims to focus the evaluation on the improve-
+                                  ments of the proposed strategy in terms of real-time performance, obstacle-avoidance
+                                  smoothness, and robustness under idealized perception conditions, thereby more clearly
+                                  highlighting the contributions of this study within the same technical approach. Through
+                                  this setup, the experiment focuses on verifying the robustness and effectiveness of the
+                                  proposed strategy in complex environments containing multiple dynamic obstacles.
+                                        The simulation results for the formation obstacle avoidance strategy based on IFDS
+                                  are presented in Figures 13–15. Figure 14 shows that the IFDS strategy requires the real-
+                                  time tuning of avoidance parameters and displays limited capacity to suppress excessive
+                                  interference within the formation. As a result, during the avoidance of dynamic obstacles,
+                                  the manoeuvre trajectories often suffer from the “adhesion” issue, making it difficult to ef-
+                                  fectively maintain a safe distance from dynamic obstacles. Moreover, as shown in Figure 15,
+                                  when the formation enters a narrow waterway, the formation is compressed. At this point,
+                                  neighbouring vessels are regarded as dynamic obstacles, and the overlap of their avoidance
+                                  zones tends to create trap regions. This prevents the heading from converging to the global
+                                  optimum and instead leads the system into local extrema. As a result, it is difficult for ves-
+
+
+
+                                                                                              https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                             19 of 25
+
+
+
+                                  sels in the formation to maintain effective inter-vessel distances. Meanwhile, the trajectory
+                                  “adhesion” causes overlapping avoidance zones during the dynamic obstacle avoidance
+                                  process. This exacerbates the complexity of heading optimisation and further hinders both
+                                  the acquisition of the global optimum and the stable maintenance of formation spacing.
+
+
+
+
+                                  Figure 13. Formation manoeuvre trajectories in Comparative Experiment (1).
+
+
+
+
+                                  Figure 14. Minimum distances between followers and dynamic obstacles in Comparative
+                                  Experiment (1).
+
+
+
+
+                                  Figure 15. Minimum distances between followers and neighbouring vessels in Comparative
+                                  Experiment (1).
+
+                                       The simulation results for the formation obstacle avoidance strategy based on APF
+                                  are shown in Figures 16–18. Figure 17 shows that the distance between followers and the
+                                  nearest dynamic obstacle centre consistently exceeds the pre-defined safety threshold of
+                                  7 m, validating the effectiveness of this strategy in maintaining safe distances from dynamic
+                                  obstacles. At the same time, Figure 18 suggests that the distance between formation
+
+
+                                                                                               https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                             20 of 25
+
+
+
+                                  members is stably maintained above the safety threshold of 7 m, ensuring safe inter-vessel
+                                  collision avoidance within the formation. However, the manoeuvre trajectory analysis
+                                  shown in Figure 16 reveals that, in multi-obstacle scenarios, the APF strategy suffers
+                                  from the superposition effect of repulsive vectors, resulting in trajectory redundancies for
+                                  the ASVs.
+
+
+
+
+                                  Figure 16. Formation manoeuvre trajectories in Comparative Experiment (2).
+
+
+
+
+                                  Figure 17. Minimum distances between followers and dynamic obstacles in Comparative
+                                  Experiment (2).
+
+
+
+
+                                  Figure 18. Minimum distances between followers and neighbouring vessels in Comparative
+                                  Experiment (2).
+
+                                       Finally, Figure 19 compares the total manoeuvre path lengths across the three methods.
+                                  The results show that the proposed strategy achieves a significantly shorter total path length
+                                  compared with the comparative methods, further confirming its superiority in reducing
+                                  manoeuvre redundancy and improving energy efficiency.
+
+
+                                                                                               https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                               21 of 25
+
+
+
+
+                                  Figure 19. Total manoeuvre path lengths: proposed strategy vs. the two comparative strategies.
+
+                                       To further deepen the understanding of the robustness of the safe manoeuvring guid-
+                                  ance strategy for formation control proposed in this paper in a multi-obstacle environment,
+                                  a variable trajectory design for dynamic obstacles is carried out based on the scenario in
+                                  Figure 6. This design is mainly aimed at verifying the feasibility of the obstacle avoid-
+                                  ance of the safety maneuvering guidance strategy proposed in this paper under complex
+                                  dynamic obstacles.
+                                       As evidenced in Figure 20, the safe manoeuvring guidance strategy for formation
+                                  control proposed in this paper demonstrates exceptional performance even when con-
+                                  fronting complex, irregularly moving dynamic obstacles. The strategy enables real-time
+                                  and precise perception of dynamic obstacles’ motion trends, based on which it rapidly
+                                  generates safe and smooth evasion trajectories. In complex scenarios involving multiple
+                                  dynamic obstacles with interweaving movements, the proposed approach not only ensures
+                                  the successful avoidance of all obstacles by each agent but also effectively maintains the
+                                  overall formation stability and mission orientation. No system oscillation or mission failure
+                                  due to obstacle avoidance has been observed.
+
+
+
+
+                                  Figure 20. Formation manoeuvre trajectories of the proposed strategy in this paper under dynamic
+                                  obstacles with variable trajectories.
+
+
+
+                                                                                                 https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                               22 of 25
+
+
+
+                                        As demonstrated in Figure 21, the proposed safe maneuvering guidance strategy
+                                  in this paper strictly constrains the distance between the follower and the nearest static
+                                  obstacle, ensuring it always remains greater than the predefined safety threshold. Figure 22
+                                  further reveals that, despite random variations in the trajectories of dynamic obstacles, the
+                                  distance between the follower and the center of the nearest dynamic obstacle is consistently
+                                  maintained above the safety threshold of 7 m, with no loss of obstacle avoidance capability
+                                  even under irregular maneuvering behaviors. Meanwhile, results in Figure 23 indicate
+                                  that the spacing between the follower and adjacent vessels within the formation also
+                                  strictly exceeds the 7 m safety threshold at all times, with no internal collisions triggered by
+                                  obstacle avoidance actions. These results collectively validate the robust performance of
+                                  the proposed safe maneuvering guidance strategy in complex environments.
+
+
+
+
+                                  Figure 21. Distance of followers to the nearest static obstacle under dynamic obstacles with vari-
+                                  able trajectories.
+
+
+
+
+                                  Figure 22. Distance of followers to the nearest dynamic obstacle under dynamic obstacles with
+                                  variable trajectories.
+
+
+
+
+                                                                                                 https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                             23 of 25
+
+
+
+
+                                  Figure 23. Distance of followers to nearest neighbouring vessel under dynamic obstacles with
+                                  variable trajectories.
+
+                                  6. Discussion
+                                       The simulation results in Section 5 demonstrate that the proposed safe guidance
+                                  strategy effectively enables an ASV formation to perform dynamic affine transformations
+                                  while avoiding multiple static and dynamic obstacles and preventing inter-vessel collisions,
+                                  thereby validating its feasibility in complex environments. This study advances the state of
+                                  the art by introducing a framework that unifies formation control with real-time obstacle
+                                  avoidance. Unlike traditional modular approaches that can lead to command conflicts, the
+                                  IVM directly modifies the desired velocity vector from the formation guidance, enabling
+                                  smooth, shape-adaptive maneuvers under safety constraints. The IVM further offers
+                                  a computationally efficient solution by avoiding the construction of full vector fields
+                                  per obstacle, relying instead on lightweight projection and matrix operations that scale
+                                  linearly with obstacle count, making it suitable for embedded platforms. Its incorporated
+                                  orthogonal offset and direction discrimination mechanisms effectively address common
+                                  pitfalls such as local extrema and trajectory “adhesion.” From a practical standpoint, the
+                                  guidance law is designed with real-world deployment in mind: an optimized vector
+                                  field structure reduces abrupt turns near targets, a QP-based controller ensures actuator-
+                                  compliant commands, and a CBF-based mechanism prevents inter-vessel collisions without
+                                  disrupting formation cohesion.
+                                       The proposed strategy is developed and validated under the assumption of idealized
+                                  perception conditions, where the positions and velocities of obstacles are accurately known
+                                  in real time. Its performance in real-world settings with sensor uncertainties, communica-
+                                  tion delays, or severe environmental disturbances warrants further investigation.
+
+                                  7. Conclusions
+                                       This study presents a safe guidance strategy for the affine formation maneuvering of
+                                  ASVs in multi-obstacle environments. The core of the strategy lies in the integration of affine
+                                  formation theory, the IVM for obstacle avoidance, and a vector field-based guidance law
+                                  enhanced with CBF. The IVM-based obstacle avoidance component modifies the desired
+                                  velocity vector by projecting and suppressing its threatening components along obstacle
+                                  normals, incorporating an orthogonal offset and a discrimination coefficient to resolve local
+                                  extrema and excessive interference. Concurrently, an optimized vector field guidance law
+                                  reduces abrupt turns near targets, and a CBF-based speed regulation mechanism actively
+                                  prevents inter-vessel collisions during formation transformations.
+
+
+
+                                                                                               https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                      24 of 25
+
+
+
+                                       Simulations involving a seven-ASV formation in scenarios with static/dynamic ob-
+                                  stacles and narrow channels verify the strategy’s effectiveness. The results confirm its
+                                  capabilities in dynamic formation keeping, smooth obstacle avoidance, and internal colli-
+                                  sion prevention, demonstrating advantages in path efficiency and robustness compared to
+                                  benchmark methods.
+                                       Future work will focus on extending the framework to heterogeneous ASV fleets,
+                                  enhancing its robustness under environmental disturbances, and ultimately validating its
+                                  performance through physical experiments.
+
+                                  Author Contributions: Y.L.: Writing—original draft, Validation, Software, Methodology, Conceptual-
+                                  ization, Data curation, Formal analysis, Visualization. J.Z.: Writing—review and editing, Supervision,
+                                  Investigation, Conceptualization, Funding acquisition, Project administration. All authors have read
+                                  and agreed to the published version of the manuscript.
+
+                                  Funding: This work is supported by the National Natural Science Foundation of P. R. China (under
+                                  Grant 61601491).
+
+                                  Data Availability Statement: The data presented in this study are available in article.
+
+                                  Acknowledgments: The authors would like to thank the Editor-in-Chief, Associate Editor, and
+                                  anonymous referees for their invaluable comments and suggestions.
+
+                                  Conflicts of Interest: The authors declare no conflict of interest.
+
+References
+1.    Xiang, G.; Rao, K.; Xiang, X.; Yu, X. Overview and analysis on recent research and challenges of dropped objects in offshore
+      engineering. Ocean Eng. 2023, 281, 114616. [CrossRef]
+2.    Gu, N.; Wang, D.; Peng, Z.; Wang, J.; Han, Q.-L. Advances in line-of-sight guidance for path following of autonomous marine
+      vehicles: An overview. IEEE Trans. Syst. Man Cybern. Syst. 2022, 53, 12–28. [CrossRef]
+3.    Liu, Y.; Lin, X.; Zhang, C. Affine formation maneuver control for multiheterogeneous unmanned surface vessels in narrow
+      channel environments. J. Mar. Sci. Eng. 2023, 11, 1811. [CrossRef]
+4.    Yan, X.; Yang, X.; Feng, B.; Liu, W.; Ye, H.; Zhu, Z.; Shen, H.; Xiang, Z. A navigation accuracy compensation algorithm for low-cost
+      unmanned surface vehicles based on models and event triggers. Control Eng. Pract. 2024, 146, 105896. [CrossRef]
+5.    Meng, J.; Ma, C.; Liu, T.; Gong, H. Intelligent motion control of unmanned surface vehicles: A critical review. Ocean Eng. 2023,
+      280, 114562. [CrossRef]
+6.    Li, J.; Zhang, G.; Jiang, C.; Zhang, W. A survey of maritime unmanned search system: Theory, applications and future directions.
+      Ocean Eng. 2023, 285, 115359. [CrossRef]
+7.    Zhao, Y.; Ma, Y.; Hu, S. USV formation and path-following control via deep reinforcement learning with random braking. IEEE
+      Transact. Neural Netw. Learn. Syst. 2021, 32, 5468–5478. [CrossRef]
+8.    Fang, X.; Wen, G.; Yu, X.; Chen, G. Formation control for unmanned surface vessels: A game-theoretic approach. Asian J. Control
+      2022, 24, 498–509. [CrossRef]
+9.    Sun, M.X.; Yuan, Z.J.; Luan, T.T.; Yuan, X.; Li, X. USV compliant obstacle avoidance based on dynamictwo ship domains. Ocean
+      Eng. 2022, 262, 112257. [CrossRef]
+10.   Xiao, Z.M.; Lu, X.Z.; Ning, J.; Liu, D. COLREGs-compliant unmanned surface vehicles collision avoidance based on improved
+      differential evolution algorithm. Expert Syst. Appl. 2024, 237, 121499. [CrossRef]
+11.   Song, L.F.; Sun, H.; Xu, K.K.; Huang, L.; Chen, H. Interference intention classification of moving obstacles used for USV collision
+      avoidance. Int. J. Nav. Archit. Ocean. Eng. 2022, 14, 100459. [CrossRef]
+12.   Yoo, S.J.; Park, B.S. Distributed dynamic obstacle avoidance design to connectivity-preserving formation control of uncertain
+      under actuated-surface vehicles under a directed network. Ocean Eng. 2023, 273, 113872. [CrossRef]
+13.   Park, B.S.; Yoo, S.J. Adaptive-observer-based formation tracking of networked uncertain underactuated surface vessels with
+      connectivity preservation and collision avoidance. J. Frankl. Inst. B 2019, 356, 7947–7966. [CrossRef]
+14.   Wang, W.; Du, J.; Tao, Y. A dynamic collision avoidance solution scheme of unmanned surface vessels based on proactive velocity
+      obstacle and set-based guidance. Ocean Eng. 2022, 248, 110794. [CrossRef]
+15.   Zhang, W.; Wei, S.L.; Teng, Y.B.; Zhang, J.; Wang, X.; Yan, Z. Dynamic obstacle avoidance for unmanned underwater vehicles
+      based on animproved velocity obstacle method. Sensors 2017, 17, 2742. [CrossRef]
+
+
+
+
+                                                                                                        https://doi.org/10.3390/jmse14040341
+J. Mar. Sci. Eng. 2026, 14, 341                                                                                                   25 of 25
+
+
+
+16.   Xia, G.Q.; Han, Z.W.; Zhao, B.; Wang, X. Unmanned surface vehicle collision avoidance trajectory planning in an uncertain
+      environment. IEEE Access 2020, 8, 207844–207857. [CrossRef]
+17.   Yang, X.; Lou, M.; Hu, J. A human-like collision avoidance method for USVs based on deep reinforcement learning and velocity
+      obstacle. Expert Syst. Appl. 2024, 254, 124388. [CrossRef]
+18.   Gonzalez, I.C.; Garcia, A.G. Adaptive sliding mode control with nonlinear MPC-based obstacle avoidance using LiDAR for an
+      autonomous surface vehicle under disturbances. Ocean Eng. 2024, 311, 118998. [CrossRef]
+19.   Alamdari, S.; Nikou, A.; Dimarogonas, D. Robust Trajectory Tracking Control for Underactuated Autonomous Under Vehicles in
+      Un Environments. IEEE Trans. Autom. Sci. Eng. 2021, 18, 1288–1301. [CrossRef]
+20.   Pan, C.; Peng, Z.H.; Li, Y.M.; Han, B.; Wang, D. Flocking of Under-Actuated Unmanned Surface Vehicles via Deep Reinforcement
+      Learning and Model Predictive Path Integral Control. IEEE Trans. Instrum. Meas. 2024, 73, 2505011. [CrossRef]
+21.   Xia, J.W.; Zhu, X.F.; Liu, Z.K.; Luo, Y.; Wu, Z.; Wu, Q. Research on Collision Avoidance Algorithm of Unmanned Surface Vehicle
+      Based on Deep Reinforcement Learning. IEEE Sens. J. 2022, 23, 11262–11273. [CrossRef]
+22.   Lin, Z.; Wang, L.; Chen, Z.; Fu, M.; Han, Z. Necessary and sufficient graphical conditions for affine formation control. IEEE Trans.
+      Automat. Control 2015, 61, 2877–2891. [CrossRef]
+23.   Zhao, S. Affine formation maneuver control of multiagent systems. IEEE Trans. Automat. Control 2018, 63, 4140–4155. [CrossRef]
+24.   Zhi, H.; Chen, L.M.; Li, C.J. Leader-Follower Affine Formation Control of Second-Order Nonlinear Uncertain Multi-Agent
+      Systems. IEEE Trans. Circuits Syst. II Express Briefs 2021, 68, 3547–3551. [CrossRef]
+25.   Pang, W.; Zhu, D.Q.; Chu, Z.Z.; Chen, Q. Distributed Adaptive Formation Reconfiguration Control for Multiple AUVs Based on
+      AffineTransformationin Three-DimensionalOcean Environments. IEEE Trans. Veh. Technol. 2023, 72, 7338–7350. [CrossRef]
+26.   Nelson, D.; Barber, B.; McLain, T.; Beard, R.W. Vector Field Path Following for Miniature Air Vehicles. IEEE Trans. Robot. 2007, 23,
+      519–529. [CrossRef]
+27.   Panagou, D.; Tanner, H.G.; Kyriakopoulos, K.J. Control of nonholonomic systems using reference vector fields. In Proceedings of
+      the 50th IEEE Conference on Decision and Control and European Control Conference, Orlando, FL, USA, 12–15 December 2011;
+      pp. 2831–2836.
+28.   Kapitanyuk, Y.A.; Proskurnikov, A.V.; Cao, M. A guiding vector field algorithm for path following control of nonholonomic
+      mobile robots. IEEE Trans. Control. Syst. Technol. 2016, 26, 1372–1385. [CrossRef]
+29.   Chen, Q.D.; Huang, S.W.; Ho, M.H.; Chung, F.-Y.; Chu, C.-H.; Liao, C.-M.; Guo, J. Vector Field-Based Guidance Method for
+      Collision Avoidance of Unmanned Surface Vehicles. In Proceedings of the IEEE International Symposium on Underwater
+      Technology, Tokyo, Japan, 20–23 March 2023; pp. 1–7.
+30.   Luo, M.J.; Wang, A.Q.; Gu, N.; Wang, H.; Wang, D.; Peng, Z. Autonomous Docking for Maritime Autonomous Surface Ships
+      Based on Dynamic Vector Field and Control Barrier Functions. In Proceedings of the 43rd Chinese Control Conference, Kunming,
+      China, 25–27 July 2024; pp. 2933–2938.
+31.   Huber, L.; Slotine, J.; Billard, A. Avoidance of Concave Obstacles Through Rotation of Nonlinear Dynamics. IEEE Trans. Robot.
+      2024, 40, 1983–2002. [CrossRef]
+32.   Panagou, D. A Distributed Feedback Motion Planning Protocol for Multiple Unicycle Agents of Different Classes. IEEE Trans.
+      Autom. Control 2017, 62, 1178–1193. [CrossRef]
+33.   Khansari-Zadeh, S.M.; Billard, A. A dynamical system approach to real time obstacle avoidance. Auton. Robot. 2012, 32, 433–454.
+      [CrossRef]
+34.   Peng, Z.; Jiang, Y.; Liu, L.; Wang, D. Distributed optimization for coordinated dynamic positioning of multiple surface vessels
+      based on asymptotically stable ESOs. Ocean Eng. 2022, 246, 110507. [CrossRef]
+35.   Liu, J.; Xiao, C.; Yuan, H.; Li, H.; Li, Q. Improved interfered fluid dynamic system based LOS for USV path following with
+      obstacle avoidance capability. Ocean. Eng. 2025, 332, 121331. [CrossRef]
+36.   Wu, J.; Wang, H.; Li, N.; Su, Z. Formation obstacle avoidance: A fluid-based solution. IEEE Syst. J. 2019, 14, 1479–1490. [CrossRef]
+37.   Wu, J.F.; Wang, H.L.; Wang, Y.X.; Liu, Y.H. UAV reactive interfered fluid path planning. Acta Autom. Sin. 2021, 47, 272–287.
+38.   Wang, Y.X.; Wang, H.L.; Wu, J.Y. Adaptive path planning for UAV based on interfered fluid algorithm and deep neural network.
+      J. Unmanned Syst. Technol. 2020, 3, 50–58.
+39.   Xia, G.; Xia, X.; Sun, X. Formation control with collision avoidance for underactuated surface vehicles. Asian J. Control 2022, 24,
+      2244–2257. [CrossRef]
+
+
+Disclaimer/Publisher’s Note: The statements, opinions and data contained in all publications are solely those of the individual
+author(s) and contributor(s) and not of MDPI and/or the editor(s). MDPI and/or the editor(s) disclaim responsibility for any injury to
+people or property resulting from any ideas, methods, instructions or products referred to in the content.
+
+
+
+
+                                                                                                     https://doi.org/10.3390/jmse14040341
+

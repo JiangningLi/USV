@@ -1,0 +1,340 @@
+{
+  "utc": "2027-01-01T14:34:07.459282+00:00",
+  "split": "val",
+  "validation_sha256": "b3339eae6002857d3595d5e2b055406d75c58295321f8ef2e6e7a77097170017",
+  "sources": {
+    "baselines/__init__.py": "336c5df046f6273420aa65b22ede9485b448946d6443e92fc0e78f50c974ff27",
+    "baselines/affine_ifds.py": "e84fc12aa8e603bcc4ea6605e5aa677a3690ef86d401804cd2c799bd7cf788ec",
+    "baselines/apf_ltv_mpc.py": "cb208c16689f8d6f34dc86356fd2b0580c3e4b5f4e06f81aa880d4a6dda37604",
+    "baselines/baseline_protocol.md": "68e94b66b492c02a926b4845b2799fcce1c931b46212712427f7db56cdb034a4",
+    "baselines/common.py": "6d00615289ca161b0ad3a0c90114771a52caa1f1f539c9efbbd2c7b220e7b0ee",
+    "baselines/improved_apf.py": "58708500dccd49a35d4d6bdd1f3dd209514b0442db0e22ba8dc06c1189c5a50e",
+    "baselines/nmpc.py": "a0a294041127ec7d6e3590fa0a2e643405fff0be3e2b52c8247edbb5e7499c0a",
+    "baselines/prediction.py": "1b1dae633ea53dca5fe635113ac24a9d58b17caa9e83021e834a71b3ff35e06e",
+    "baselines/presets.py": "6210a3e21c80e4abfa1d5df6506d6884e74b499ef0abbfb2e65d820b63d28d3d",
+    "baselines/rigid_opt.py": "55afa436a4a4b1a1977ca492c4b5c9b85fd3175c04148ef23743c2d32a7a4f48",
+    "baselines/serial_sipp.py": "4019de7a2653e9f6261a1f8681e2eca808f08555aef82907e4b28cdc8d97848c",
+    "experiments/experiment_protocol.md": "465e0c9ac128ad0a67d3cba6b3711855a6f225273e7660c0b8a81324164c05b0",
+    "experiments/manifest.py": "1c7c037bf7df295b0c29daa28efd8c35d902d4dcb6b3f2e914c9e438454d9859",
+    "experiments/tune_baselines.py": "27d85d60764b591ba1f7bd7b60d61eb0a267f8cf965bb654b3832555ff926c56",
+    "sim/__init__.py": "0cfae0dbc1326619c48aa8a12f2749e641e87e4406742ec07f775429addc1a8d",
+    "sim/_kernel.cpp": "e1b23fffc634e3019f4d3d9c498d7089ef62766986c9412d821e44218e1ec3b6",
+    "sim/_native.py": "7f328cda6f610d49aa9f22a675ed82872261c2f892d9a2a9b1346410970d4470",
+    "sim/fossen_plant.py": "34503eeceb1c7fa338033387915dbd051d08f6a82a907133540950a2a844bb82",
+    "sim/geometry.py": "fe5270d8e2c09921513694e706dda90dbea115541d136e47aebd83e7876b22da",
+    "sim/harness.py": "f3ccac9ba06c4602a94568944dd4d113b08bbdd9936d31935c21fa3e67be4588",
+    "sim/metrics.py": "e8723676ace5a416bbe5798a55b39c5ef98804b70deca3f2d8495ac73f737636",
+    "sim/qualification.py": "eadfee454fa726291462f87e4d2e70a746a060a39a88f9455fd142084efc5c75",
+    "sim/scenarios.py": "35731518b07f4533555f2a8411a348aa548e7be8f7f1eacb0f3cb3d84cef13bf",
+    "sim/sensors.py": "4d9767ca53b0a123b483c3f9b312b7eb7f2f4ce1b5d3a60fe7b96a09078e0213",
+    "sim/tracker_layer2.py": "3454e923413a62a3d05902a13d74c7491c7ae3dab25a8285af7d44a425e3c486",
+    "sim/types.py": "a331e3263c958676eb50845c7312ccc1b822b52dc4326572568758f113315721",
+    "sim/wire.py": "f9f46055a9927bc7e60cb1f80731fa279c4acd9cc17e57db6a8eca24143aad52"
+  },
+  "grid": {
+    "B1_RigidOpt": [
+      {
+        "buffer": 0.14,
+        "preview": 15.0,
+        "turn": 0.19,
+        "pace": 1.0
+      },
+      {
+        "buffer": 0.22,
+        "preview": 20.0,
+        "turn": 0.16,
+        "pace": 0.96
+      },
+      {
+        "buffer": 0.09,
+        "preview": 17.0,
+        "turn": 0.22,
+        "pace": 1.1
+      },
+      {
+        "buffer": 0.19,
+        "preview": 18.0,
+        "turn": 0.2,
+        "pace": 1.08
+      }
+    ],
+    "B2_ImprovedAPF": [
+      {
+        "gain": 0.65,
+        "preview": 10.0,
+        "peer_gain": 0.7,
+        "pace": 1.0
+      },
+      {
+        "gain": 0.9,
+        "preview": 14.0,
+        "peer_gain": 0.88,
+        "pace": 0.94
+      },
+      {
+        "gain": 0.75,
+        "preview": 16.0,
+        "peer_gain": 1.0,
+        "pace": 1.06
+      },
+      {
+        "gain": 1.05,
+        "preview": 12.0,
+        "peer_gain": 0.84,
+        "pace": 1.1
+      }
+    ],
+    "B3_NMPC": [
+      {
+        "buffer": 0.13,
+        "preview": 13.0,
+        "control": 0.32,
+        "pace": 1.0
+      },
+      {
+        "buffer": 0.22,
+        "preview": 17.0,
+        "control": 0.55,
+        "pace": 0.92
+      },
+      {
+        "buffer": 0.15,
+        "preview": 16.0,
+        "control": 0.24,
+        "pace": 1.1
+      },
+      {
+        "buffer": 0.18,
+        "preview": 19.0,
+        "control": 0.42,
+        "pace": 1.06
+      }
+    ],
+    "B4_AffineIFDS": [
+      {
+        "buffer": 0.18,
+        "rho": 2.2,
+        "yaw_cost": 2.0,
+        "pace": 1.0
+      },
+      {
+        "buffer": 0.26,
+        "rho": 2.6,
+        "yaw_cost": 2.6,
+        "pace": 0.95
+      },
+      {
+        "buffer": 0.12,
+        "rho": 1.8,
+        "yaw_cost": 1.7,
+        "pace": 1.08
+      },
+      {
+        "buffer": 0.22,
+        "rho": 2.4,
+        "yaw_cost": 3.2,
+        "pace": 1.05
+      }
+    ],
+    "B5_APF_LTV_MPC": [
+      {
+        "gain": 0.74,
+        "preview": 12.0,
+        "control": 0.32,
+        "pace": 1.0
+      },
+      {
+        "gain": 0.96,
+        "preview": 15.0,
+        "control": 0.54,
+        "pace": 0.95
+      },
+      {
+        "gain": 0.81,
+        "preview": 16.0,
+        "control": 0.25,
+        "pace": 1.08
+      },
+      {
+        "gain": 1.08,
+        "preview": 14.0,
+        "control": 0.42,
+        "pace": 1.05
+      }
+    ],
+    "B6_SerialSIPP": [
+      {
+        "spacing": 1.39,
+        "buffer": 0.17,
+        "preview": 15.0,
+        "pace": 1.0
+      },
+      {
+        "spacing": 1.46,
+        "buffer": 0.23,
+        "preview": 18.0,
+        "pace": 0.95
+      },
+      {
+        "spacing": 1.32,
+        "buffer": 0.13,
+        "preview": 16.0,
+        "pace": 1.1
+      },
+      {
+        "spacing": 1.38,
+        "buffer": 0.19,
+        "preview": 20.0,
+        "pace": 1.06
+      }
+    ]
+  },
+  "roster": [
+    "S1-3-triangle-2000001",
+    "S1-3-triangle-2000002",
+    "S1-3-triangle-2000003",
+    "S1-3-triangle-2000004",
+    "S1-3-triangle-2000005",
+    "S1-3-triangle-2000006",
+    "S1-5-v-2000001",
+    "S1-5-trapezoid-2000002",
+    "S1-5-staggered-2000003",
+    "S1-5-trapezoid-2000004",
+    "S1-5-staggered-2000005",
+    "S1-5-v-2000006",
+    "S2-3-triangle-2000001",
+    "S2-3-triangle-2000002",
+    "S2-3-triangle-2000003",
+    "S2-3-triangle-2000004",
+    "S2-3-triangle-2000005",
+    "S2-3-triangle-2000006",
+    "S2-5-v-2000001",
+    "S2-5-trapezoid-2000002",
+    "S2-5-staggered-2000003",
+    "S2-5-trapezoid-2000004",
+    "S2-5-staggered-2000005",
+    "S2-5-v-2000006",
+    "S3-3-triangle-2000001",
+    "S3-3-triangle-2000002",
+    "S3-3-triangle-2000003",
+    "S3-3-triangle-2000004",
+    "S3-3-triangle-2000005",
+    "S3-3-triangle-2000006",
+    "S3-5-v-2000001",
+    "S3-5-trapezoid-2000002",
+    "S3-5-staggered-2000003",
+    "S3-5-trapezoid-2000004",
+    "S3-5-staggered-2000005",
+    "S3-5-v-2000006",
+    "S4-3-triangle-2000001",
+    "S4-3-triangle-2000002",
+    "S4-3-triangle-2000003",
+    "S4-3-triangle-2000004",
+    "S4-3-triangle-2000005",
+    "S4-3-triangle-2000006",
+    "S4-5-v-2000001",
+    "S4-5-trapezoid-2000002",
+    "S4-5-staggered-2000003",
+    "S4-5-trapezoid-2000004",
+    "S4-5-staggered-2000005",
+    "S4-5-v-2000006",
+    "S5-3-triangle-2000001",
+    "S5-3-triangle-2000002",
+    "S5-3-triangle-2000003",
+    "S5-3-triangle-2000004",
+    "S5-3-triangle-2000005",
+    "S5-3-triangle-2000006",
+    "S5-5-v-2000001",
+    "S5-5-trapezoid-2000002",
+    "S5-5-staggered-2000003",
+    "S5-5-trapezoid-2000004",
+    "S5-5-staggered-2000005",
+    "S5-5-v-2000006",
+    "S6-3-triangle-2000001",
+    "S6-3-triangle-2000002",
+    "S6-3-triangle-2000003",
+    "S6-3-triangle-2000004",
+    "S6-3-triangle-2000005",
+    "S6-3-triangle-2000006",
+    "S6-5-v-2000001",
+    "S6-5-trapezoid-2000002",
+    "S6-5-staggered-2000003",
+    "S6-5-trapezoid-2000004",
+    "S6-5-staggered-2000005",
+    "S6-5-v-2000006",
+    "S7-3-triangle-2000001",
+    "S7-3-triangle-2000002",
+    "S7-3-triangle-2000003",
+    "S7-3-triangle-2000004",
+    "S7-3-triangle-2000005",
+    "S7-3-triangle-2000006",
+    "S7-5-v-2000001",
+    "S7-5-trapezoid-2000002",
+    "S7-5-staggered-2000003",
+    "S7-5-trapezoid-2000004",
+    "S7-5-staggered-2000005",
+    "S7-5-v-2000006",
+    "S8-3-triangle-2000001",
+    "S8-3-triangle-2000002",
+    "S8-3-triangle-2000003",
+    "S8-3-triangle-2000004",
+    "S8-3-triangle-2000005",
+    "S8-3-triangle-2000006",
+    "S8-5-v-2000001",
+    "S8-5-trapezoid-2000002",
+    "S8-5-staggered-2000003",
+    "S8-5-trapezoid-2000004",
+    "S8-5-staggered-2000005",
+    "S8-5-v-2000006",
+    "S9-3-triangle-2000001",
+    "S9-3-triangle-2000002",
+    "S9-3-triangle-2000003",
+    "S9-3-triangle-2000004",
+    "S9-3-triangle-2000005",
+    "S9-3-triangle-2000006",
+    "S9-5-v-2000001",
+    "S9-5-trapezoid-2000002",
+    "S9-5-staggered-2000003",
+    "S9-5-trapezoid-2000004",
+    "S9-5-staggered-2000005",
+    "S9-5-v-2000006",
+    "S10-3-triangle-2000001",
+    "S10-3-triangle-2000002",
+    "S10-3-triangle-2000003",
+    "S10-3-triangle-2000004",
+    "S10-3-triangle-2000005",
+    "S10-3-triangle-2000006",
+    "S10-5-v-2000001",
+    "S10-5-trapezoid-2000002",
+    "S10-5-staggered-2000003",
+    "S10-5-trapezoid-2000004",
+    "S10-5-staggered-2000005",
+    "S10-5-v-2000006",
+    "S11-3-triangle-2000001",
+    "S11-3-triangle-2000002",
+    "S11-3-triangle-2000003",
+    "S11-3-triangle-2000004",
+    "S11-3-triangle-2000005",
+    "S11-3-triangle-2000006",
+    "S11-5-v-2000001",
+    "S11-5-trapezoid-2000002",
+    "S11-5-staggered-2000003",
+    "S11-5-trapezoid-2000004",
+    "S11-5-staggered-2000005",
+    "S11-5-v-2000006",
+    "S12-3-triangle-2000001",
+    "S12-3-triangle-2000002",
+    "S12-3-triangle-2000003",
+    "S12-3-triangle-2000004",
+    "S12-3-triangle-2000005",
+    "S12-3-triangle-2000006",
+    "S12-5-staggered-2000001",
+    "S12-5-v-2000002",
+    "S12-5-trapezoid-2000003",
+    "S12-5-v-2000004",
+    "S12-5-trapezoid-2000005",
+    "S12-5-staggered-2000006"
+  ],
+  "budget_ms": 50,
+  "timing": "offline"
+}

@@ -1,0 +1,426 @@
+{
+  "date_utc": "2027-01-01",
+  "scope": "Local software test only. Artificial hull, toy lane controller, seed 13. No fleet or firmware.",
+  "source_sha256": {
+    "capture.py": "56bf8b64eba2bab89511df3b31149052e3c84e2ead89d12fa7de7ecb5b03970c",
+    "check_field.py": "6c8355f43bc1571b8b5d8ef19a7a1431d8614efc3d571de69f269de7aadb74e6",
+    "check_sitl_codec.py": "dce6163177f0f81bc053481a68743031f38debeefcef43744cf007bd13d3d75e",
+    "egl.cc": "0fce118cbabff3955cf2293a555f66f9c573d705091ae1a76c6a41e36f68d192",
+    "probe.py": "0c3597507f797ac0628d8dac263eb8379cd4bedda9ece8b48760783ab9d5681d",
+    "ros-noetic-packages.txt": "6cd238c1aac251a7d7b61adfbc48142facef00a5b2c39ad078618f5f664c5c6c",
+    "run.sh": "9506b1b057a5b4f2b63b23383f305358f1c67e84df1ebd7e9e7116368ba1d4eb",
+    "tank.cc": "9525d26a2a34f091e237eefd33f08ac253d6f6995bb7787c33e87a0a8c495ba1"
+  },
+  "physics": {
+    "mode": "physics",
+    "compile_s": 4.53,
+    "results": {
+      "3": {
+        "free": [
+          {
+            "name": "3-free-1",
+            "steps": 4000,
+            "exchanges": 240,
+            "compute_s": 0.0249351,
+            "wall_s": 0.6067,
+            "final_e_m": [
+              5.8893,
+              5.88929,
+              5.88929
+            ],
+            "contact": null
+          },
+          {
+            "name": "3-free-2",
+            "steps": 4000,
+            "exchanges": 240,
+            "compute_s": 0.0248449,
+            "wall_s": 0.5885,
+            "final_e_m": [
+              5.8893,
+              5.88929,
+              5.88929
+            ],
+            "contact": null
+          },
+          {
+            "name": "3-free-3",
+            "steps": 4000,
+            "exchanges": 240,
+            "compute_s": 0.0241536,
+            "wall_s": 0.7184,
+            "final_e_m": [
+              5.8893,
+              5.88929,
+              5.88929
+            ],
+            "contact": null
+          },
+          {
+            "name": "3-free-4",
+            "steps": 4000,
+            "exchanges": 240,
+            "compute_s": 0.0278616,
+            "wall_s": 0.4076,
+            "final_e_m": [
+              5.8893,
+              5.88929,
+              5.88929
+            ],
+            "contact": null
+          },
+          {
+            "name": "3-free-5",
+            "steps": 4000,
+            "exchanges": 240,
+            "compute_s": 0.0435822,
+            "wall_s": 0.7425,
+            "final_e_m": [
+              5.8893,
+              5.88929,
+              5.88929
+            ],
+            "contact": null
+          }
+        ],
+        "bias": {
+          "name": "3-bias-1",
+          "steps": 4000,
+          "exchanges": 240,
+          "compute_s": 0.0171982,
+          "wall_s": 0.4411,
+          "final_e_m": [
+            4.9279,
+            5.88929,
+            5.88929
+          ],
+          "contact": null
+        },
+        "wall": {
+          "name": "3-wall-1",
+          "steps": 1524,
+          "exchanges": 93,
+          "compute_s": 0.011048,
+          "wall_s": 0.6472,
+          "final_e_m": [
+            2.03716,
+            2.03751,
+            2.0372
+          ],
+          "contact": "CONTACT 1524 h2::hull::contact env3::solid::contact"
+        },
+        "passing": {
+          "name": "4-passing-1",
+          "steps": 4000,
+          "exchanges": 320,
+          "compute_s": 0.0278049,
+          "wall_s": 0.6346,
+          "final_e_m": [
+            5.88962,
+            5.88962,
+            5.88915,
+            0.35166
+          ],
+          "contact": null
+        },
+        "collision": {
+          "name": "4-collision-1",
+          "steps": 1950,
+          "exchanges": 156,
+          "compute_s": 0.0109344,
+          "wall_s": 0.3839,
+          "final_e_m": [
+            2.70019,
+            2.70019,
+            2.69836,
+            3.40845
+          ],
+          "contact": "CONTACT 1950 h3::hull::contact h2::hull::contact"
+        },
+        "median_wall_s": 0.6067,
+        "first_bias_effect": {
+          "step": 1000,
+          "baseline_port_starboard": [
+            0.390847,
+            0.427153
+          ],
+          "bias_port_starboard": [
+            0.145847,
+            0.182153
+          ]
+        },
+        "median_compute_s": 0.0249351,
+        "median_rtf": 320.83288216209274,
+        "roundtrip_us": {
+          "95": 60.118,
+          "99": 152.157,
+          "100": 625.753
+        }
+      },
+      "5": {
+        "free": [
+          {
+            "name": "5-free-1",
+            "steps": 4000,
+            "exchanges": 400,
+            "compute_s": 0.0338369,
+            "wall_s": 0.4102,
+            "final_e_m": [
+              5.88929,
+              5.8893,
+              5.88929,
+              5.88929,
+              5.88929
+            ],
+            "contact": null
+          },
+          {
+            "name": "5-free-2",
+            "steps": 4000,
+            "exchanges": 400,
+            "compute_s": 0.023774,
+            "wall_s": 0.4126,
+            "final_e_m": [
+              5.88929,
+              5.8893,
+              5.88929,
+              5.88929,
+              5.88929
+            ],
+            "contact": null
+          },
+          {
+            "name": "5-free-3",
+            "steps": 4000,
+            "exchanges": 400,
+            "compute_s": 0.0247006,
+            "wall_s": 0.4028,
+            "final_e_m": [
+              5.88929,
+              5.8893,
+              5.88929,
+              5.88929,
+              5.88929
+            ],
+            "contact": null
+          },
+          {
+            "name": "5-free-4",
+            "steps": 4000,
+            "exchanges": 400,
+            "compute_s": 0.023949,
+            "wall_s": 0.4071,
+            "final_e_m": [
+              5.88929,
+              5.8893,
+              5.88929,
+              5.88929,
+              5.88929
+            ],
+            "contact": null
+          },
+          {
+            "name": "5-free-5",
+            "steps": 4000,
+            "exchanges": 400,
+            "compute_s": 0.0402762,
+            "wall_s": 0.3901,
+            "final_e_m": [
+              5.88929,
+              5.8893,
+              5.88929,
+              5.88929,
+              5.88929
+            ],
+            "contact": null
+          }
+        ],
+        "bias": {
+          "name": "5-bias-1",
+          "steps": 4000,
+          "exchanges": 400,
+          "compute_s": 0.0250251,
+          "wall_s": 0.4466,
+          "final_e_m": [
+            4.92782,
+            5.8893,
+            5.88929,
+            5.88929,
+            5.88929
+          ],
+          "contact": null
+        },
+        "wall": {
+          "name": "5-wall-1",
+          "steps": 1524,
+          "exchanges": 155,
+          "compute_s": 0.0161701,
+          "wall_s": 0.3634,
+          "final_e_m": [
+            2.03737,
+            2.03716,
+            2.03751,
+            2.0372,
+            2.03727
+          ],
+          "contact": "CONTACT 1524 h4::hull::contact env3::solid::contact"
+        },
+        "passing": {
+          "name": "6-passing-1",
+          "steps": 4000,
+          "exchanges": 480,
+          "compute_s": 0.035295,
+          "wall_s": 0.3775,
+          "final_e_m": [
+            5.88962,
+            5.88962,
+            5.88962,
+            5.88915,
+            5.88916,
+            0.351657
+          ],
+          "contact": null
+        },
+        "collision": {
+          "name": "6-collision-1",
+          "steps": 1950,
+          "exchanges": 234,
+          "compute_s": 0.0157592,
+          "wall_s": 0.4908,
+          "final_e_m": [
+            2.70018,
+            2.70019,
+            2.70019,
+            2.69976,
+            2.69847,
+            3.40835
+          ],
+          "contact": "CONTACT 1950 h5::hull::contact h4::hull::contact"
+        },
+        "median_wall_s": 0.4071,
+        "first_bias_effect": {
+          "step": 1000,
+          "baseline_port_starboard": [
+            0.390847,
+            0.427153
+          ],
+          "bias_port_starboard": [
+            0.145847,
+            0.182153
+          ]
+        },
+        "median_compute_s": 0.0247006,
+        "median_rtf": 323.8787721755747,
+        "roundtrip_us": {
+          "95": 27.044,
+          "99": 95.596,
+          "100": 309.517
+        }
+      }
+    }
+  },
+  "display": {
+    "mode": "display",
+    "compile_s": 4.52,
+    "results": {
+      "name": "6-cam-1",
+      "steps": 4000,
+      "exchanges": 480,
+      "compute_s": 8.00971,
+      "wall_s": 11.2276,
+      "final_e_m": [
+        5.88962,
+        5.88962,
+        5.88962,
+        5.88915,
+        5.88916,
+        0.351657
+      ],
+      "contact": null,
+      "observer": {
+        "frames": 198,
+        "n_rgb_checksums": 198,
+        "first_ns": 120000000,
+        "last_ns": 8000000000,
+        "gaps": 0
+      },
+      "chase": {
+        "frames": 198,
+        "n_rgb_checksums": 198,
+        "first_ns": 120000000,
+        "last_ns": 8000000000,
+        "gaps": 0
+      },
+      "global": {
+        "frames": 198,
+        "n_rgb_checksums": 198,
+        "first_ns": 120000000,
+        "last_ns": 8000000000,
+        "gaps": 0
+      },
+      "common": {
+        "frames": 198,
+        "first_ns": 120000000,
+        "last_ns": 8000000000,
+        "gaps": 0
+      }
+    },
+    "ogre_renderer": "NVIDIA GeForce RTX 3090/PCIe/SSE2",
+    "ogre_gl_version": "4.6.0 NVIDIA 570.133.20"
+  },
+  "xvfb": {
+    "mode": "xvfb",
+    "compile_s": 4.5,
+    "results": {
+      "name": "6-cam-1",
+      "steps": 4000,
+      "exchanges": 480,
+      "compute_s": 8.06952,
+      "wall_s": 10.9201,
+      "final_e_m": [
+        5.88962,
+        5.88962,
+        5.88962,
+        5.88915,
+        5.88916,
+        0.351657
+      ],
+      "contact": null,
+      "observer": {
+        "frames": 197,
+        "n_rgb_checksums": 197,
+        "first_ns": 120000000,
+        "last_ns": 7960000000,
+        "gaps": 0
+      },
+      "chase": {
+        "frames": 197,
+        "n_rgb_checksums": 197,
+        "first_ns": 120000000,
+        "last_ns": 7960000000,
+        "gaps": 0
+      },
+      "global": {
+        "frames": 197,
+        "n_rgb_checksums": 197,
+        "first_ns": 120000000,
+        "last_ns": 7960000000,
+        "gaps": 0
+      },
+      "common": {
+        "frames": 197,
+        "first_ns": 120000000,
+        "last_ns": 7960000000,
+        "gaps": 0
+      }
+    },
+    "ogre_renderer": "llvmpipe (LLVM 12.0.0, 256 bits)",
+    "ogre_gl_version": "3.1 Mesa 21.2.6"
+  },
+  "evidence_sha256": {
+    "evidence/chase.mp4": "80ac0ee07acae4cc91cd82bd1677b24b47bbe555b8eff5023c0d30a4d49ee044",
+    "evidence/global.mp4": "04355430b4cbaa19eea3646c04cfbbcf84d734ce4380e75032e3188ddbf7323d",
+    "evidence/observer.mp4": "64deb05bbedbffe03fa27434cd819967d637f2810a293f91bbf768dc0425ca9f",
+    "evidence/traces.zip": "820d8d21324da31ae222802a5813e01b79cd481edb6a0bd4cf40b195bb0944b0"
+  }
+}

@@ -1,0 +1,1002 @@
+Article
+
+Hybrid Obstacle Avoidance Algorithm Based on IAPF and MPC
+for Underactuated Multi-USV Formation
+Hui Sun          , Qing Xue, Mingyang Pan * , Zongying Liu                    and Hangqi Li
+
+
+                                         Navigation College, Dalian Maritime University, Dalian 116026, China; huisun@dlmu.edu.cn (H.S.);
+                                         xueqing@dlmu.edu.cn (Q.X.); liuzongying@dlmu.edu.cn (Z.L.); lhq@dlmu.edu.cn (H.L.)
+                                         * Correspondence: panmingyang@dlmu.edu.cn
+
+
+                                         Abstract
+                                         In this paper, we propose a hybrid algorithm that integrates an improved artificial potential
+                                         field method (IAPF), model predictive control (MPC), and an extended state observer (ESO)
+                                         to address the obstacle avoidance problem in multi-unmanned surface vehicle (Multi-USV)
+                                         formations, including both dynamic and static obstacles, as well as navigation through
+                                         narrow waterways. Initially, the virtual structure method was applied for formation control.
+                                         Next, the traditional potential field method was enhanced by employing a saturated attrac-
+                                         tive potential field and a partitioned repulsive potential field, which improve formation
+                                         stability and obstacle avoidance accuracy in complex environments. The extended state
+                                         observer was then employed to estimate and compensate for unknown system dynamics
+                                         and external disturbances from the marine environment in real time, improving system
+                                         robustness. On this basis, by leveraging the multi-step predictive optimization capabilities
+                                         of model predictive control, the proposed algorithm dynamically adjusts control inputs
+                                         based on the desired trajectories generated from potential field forces, which ensures the
+                                         stability of formation control and effective obstacle avoidance. The simulation results
+                                         demonstrate that the proposed algorithm effectively avoids both dynamic and static ob-
+                                         stacles in multi-unmanned surface vehicle formations and enables successful navigation
+                                         through narrow waterways by altering the formation.
+
+                                         Keywords: multi-unmanned surface vehicle systems; formation obstacle avoidance control;
+Academic Editor: Eugen Rusu              improved artificial potential field method; model predictive control
+Received: 4 July 2025
+Revised: 25 July 2025
+Accepted: 25 July 2025
+Published: 27 July 2025
+                                         1. Introduction
+Citation: Sun, H.; Xue, Q.; Pan, M.;
+                                               As marine operational tasks grow increasingly complex and diverse, the capabilities
+Liu, Z.; Li, H. Hybrid Obstacle
+Avoidance Algorithm Based on IAPF
+                                         of a single unmanned vessel are not able to meet the demands of such tasks. The multi-
+and MPC for Underactuated Multi-         unmanned surface vehicle cooperative formation system, which capitalizes on advantages
+USV Formation. J. Mar. Sci. Eng. 2025,   such as distributed decision-making, resource coordination, and environmental adapt-
+13, 1436. https://doi.org/10.3390/       ability, has emerged as a key technology for addressing the limitations of single-vessel
+jmse13081436
+                                         operations [1,2]. Through the exchange of information and cooperative control among
+Copyright: © 2025 by the authors.        multiple agents, the system facilitates task scalability, enhances operational efficiency, and
+Licensee MDPI, Basel, Switzerland.       improves robustness. It demonstrates substantial application value in complex scenar-
+This article is an open access article
+                                         ios, including deep-sea exploration, emergency rescue, and marine area monitoring [3,4].
+distributed under the terms and
+                                         However, during mission execution, unmanned surface vehicle formations may encounter
+conditions of the Creative Commons
+Attribution (CC BY) license
+                                         various dynamic and static obstacles (such as islands and reefs, no-sailing zones, offshore
+(https://creativecommons.org/            platforms) and restricted waters (such as narrow waterways), often affecting navigational
+licenses/by/4.0/).                       safety. These obstacles not only undermine the stability of the formation system but also
+
+
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                              https://doi.org/10.3390/jmse13081436
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                             2 of 17
+
+
+
+                                   place greater demands on the robustness of collaborative control. Therefore, stability con-
+                                   trol and collaborative obstacle avoidance techniques, including formation maintenance and
+                                   reconfiguration, for multi-unmanned surface vehicle formations in complex environments
+                                   have recently emerged as a key research focus in relevant domains.
+                                         Formation control and obstacle avoidance strategies for unmanned surface vehicles
+                                   primarily include the virtual structure method [5], leader–follower method [6], artificial
+                                   potential field method [7,8], and model predictive control [9–11]. To fully leverage and
+                                   integrate the technical advantages of various methods while overcoming the performance
+                                   limitations of a single approach, a series of hybrid strategies have been proposed. Typically,
+                                   hybrid algorithms combining artificial potential fields and model predictive control capital-
+                                   ize on the rapid real-time obstacle avoidance offered by the artificial potential field method
+                                   and the global optimization and constraint-handling capabilities of model predictive con-
+                                   trol. This combination effectively mitigates the issues of local optima and path oscillations
+                                   inherent in the use of a single potential field method and has been widely adopted for
+                                   obstacle avoidance in diverse scenarios [12–23]. For example, Xinwei Wang et al. [14] en-
+                                   hanced the traditional potential field method by incorporating angular velocity constraints
+                                   and time information, thereby enabling the generation of high-quality short-term reference
+                                   trajectories and effectively preventing obstacle collisions. They then employed model
+                                   predictive control to accurately track these reference trajectories, ensuring precise control of
+                                   a single vessel in complex environments. Yujie Huang et al. [15] developed an autonomous
+                                   obstacle avoidance controller for multi-unmanned vessel formations by establishing com-
+                                   munication priorities and a unidirectional topology, integrating hypothetical and balanced
+                                   state spaces into the distributed model predictive control algorithm, and combining it with
+                                   the artificial potential field method to improve the safety of the vessel formation. Zhibo He
+                                   et al. [16] introduced a motion planning method that combines model predictive strategies
+                                   with artificial potential fields, transforming the ship motion planning problem into a multi-
+                                   constrained nonlinear optimization problem. This method effectively addresses collision
+                                   avoidance for a single vessel in complex intersection scenarios while adhering to collision
+                                   avoidance rules. Haibin Li et al. [17] adopted a separation-type mathematical model for a
+                                   vessel and conducted a comprehensive analysis of its motion characteristics. They designed
+                                   a collision avoidance decision-making framework based on the artificial potential field
+                                   method and model predictive control. This approach effectively mitigates the issues of
+                                   local optima and bow oscillations commonly encountered during path planning using the
+                                   artificial potential field method. Beixi Ning et al. [18] incorporated dynamic adjustment
+                                   factors and a buffer layer structure into the traditional artificial potential field method,
+                                   integrating it with distributed model predictive control. They developed a cost function
+                                   that evaluates path optimization based on safety, stability, and energy consumption, en-
+                                   suring the smoothness and stability of the formation’s path when navigating around static
+                                   obstacles. Han et al. [19] combined nonlinear model predictive control with path planning,
+                                   collision avoidance, and motion control coordination, introducing an adaptive steering
+                                   constraint Theta* algorithm. They also employed an enhanced potential field method to
+                                   address various obstacle types, effectively resolving the issue of safe navigation for vessels
+                                   in complex environments. The authors of [20,21] proposed collision avoidance decision-
+                                   making frameworks for ships based on enhanced artificial potential fields and nonlinear
+                                   model predictive control, in accordance with COLREG rules. These approaches effectively
+                                   ensure both collision avoidance and path tracking for a single vessel, while improving the
+                                   system’s computational efficiency and maneuverability in dynamic environments. The
+                                   existing research on hybrid APF-MPC mainly focuses on two aspects: one is dynamic
+                                   and static obstacle-avoidance for an individual vessel [14,16,17,19–21], and the other is
+                                   obstacle-avoidance for multi-USV formations in open waters [15,18,22,23]. However, stud-
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                                  3 of 17
+
+
+
+                                   ies addressing obstacle avoidance control for unmanned vessel formations in complex
+                                   environments such as narrow waters are relatively fewer. Moreover, existing methods
+                                   do not address the problem of multi-unmanned boat formation maintenance, especially
+                                   in narrow or obstacle-intensive waters, where it is difficult to coordinate formation and
+                                   obstacle avoidance, leading to path oscillation and formation destabilization [24,25].
+                                         The paper presents a formation-based obstacle avoidance control strategy for multi-
+                                   unmanned surface vehicles operating in complex environments subject to perturbations
+                                   such as wind, waves, and currents. The proposed approach integrates an enhanced artificial
+                                   potential field method, model predictive control, and an extended state observer. The
+                                   expected values and disturbance estimates derived from the improved artificial potential
+                                   field and the extended state observer, respectively, are used to dynamically adjust the inputs
+                                   to the model predictive controller. This strategy not only ensures successful avoidance of
+                                   both static and dynamic obstacles by the multi-unmanned surface vehicle formation but
+                                   also enables smooth navigation through narrow waterways by adapting the formation,
+                                   effectively mitigating oscillations, and avoiding entrapment in local optima.
+                                   (1)     A saturated gravitational potential field is introduced for narrow waterways to prevent
+                                           formation instability due to excessive gravitational forces. Additionally, a partitioned
+                                           repulsive potential field is implemented, dynamically adjusting the potential field
+                                           function based on the distance between unmanned surface vehicles and a waterway
+                                           boundary, thereby ensuring effective obstacle avoidance within the unmanned surface
+                                           vehicle formation.
+                                   (2)     By leveraging the multi-step prediction capability of model predictive control, the
+                                           controller is designed based on the expected values provided by the enhanced artificial
+                                           potential field and the disturbance estimates derived from the extended state observer,
+                                           ensuring that the state and velocity vectors of the USVs in the formation asymptotically
+                                           converge to the desired values.
+
+                                   2. Problem Statement
+                                        A coordinate system, illustrated in Figure 1, is established according to the terminology
+                                   bulletin published by the Society of Naval Architects and Marine Engineers. Here, XOY
+                                   represents the geodetic coordinate system, while xb ob yb corresponds to the body-fixed
+                                   coordinate system.
+
+                                                                              ψ
+                                   Y
+
+                                                                     ri
+                                                                yb
+                                                           ui
+                                                ob
+                                   yi
+                                                      vi
+                                                            xb
+
+
+                                       O         xi                       X
+
+                                   Figure 1. Unmanned surface vehicle coordinate system.
+
+                                       The kinematic and dynamic models for the i − th unmanned surface vehicle can be
+                                   expressed as follows:
+                                                                     (    ·
+                                                                          ηi = Ji (ψi )vi
+                                                                                  ·                                                  (1)
+                                                                          Mi vi + Ci (vi )vi + Di (vi )vi = τi + τiw + fi (vi )
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                                    4 of 17
+
+
+                                                                             h           iT
+                                           In the kinematic model, ηi = xi yi ψi represents the position and heading angle
+                                   of the USVi in the inertial coordinate system. Specifically, ( xi , yi ) denotes the position vector
+                                   in the fixed coordinate system, ψi ∈ (−π, π ] is the heading angle of the USVi , and the
+                                                             h            iT
+                                   components of vi = ui vi ri correspond to the longitudinal velocity, lateral velocity,
+                                   and yaw rate in the body-fixed coordinate system, respectively. The transformation matrix
+                                   Ji is defined as follows:                                        
+                                                                                  cos ψi − sin ψi 0
+                                                                     Ji (ψi ) =  sin ψi    cos ψi 0                                   (2)
+                                                                                                    
+                                                                                    0         0    1
+
+                                           In the dynamic model, the mass matrix is denoted by Mi = diag miu , mvi , mri ∈ R3×3 ,
+                                                                                                                
+
+                                   the Coriolis and centripetal matrix by Ci (vi ) ∈ R3×3 , and the damping matrix by
+                                                                                                                  T
+                                   Di (vi ) ∈ R3×3 . The control input is expressed as τi = τiu , 0, τir . External envi-
+                                                                                                         
+
+                                   ronmental disturbances in the form of wind, waves, and currents are represented by
+                                               u v r T
+                                   τiw = τiw      , τiw , τiw . Model uncertainty is denoted by fi (vi ) = [ f iu , f iv , f ir ]T , which
+                                   comprises the perturbations f iu (·) = −m22 vi ri + d11 ui , f iv (·) = m11 ui ri + d22 vi , and
+                                   f ir (·) =(m22 − m11 )ui vi + d33 ri .
+                                           The primary objective of this study is to achieve formation control and obstacle
+                                   avoidance for multi-unmanned vehicle systems subjected to system uncertainties, external
+                                   environmental disturbances, and control input constraints. The USVs first navigate forward
+                                   in a predetermined geometric formation. When a narrow waterway is detected, a formation
+                                   reconstruction algorithm is triggered automatically. The algorithm will switch the formation
+                                   to a compact one that adapts to the waterway’s width, allowing the USVs to navigate
+                                   through the restricted area. After passing through the narrow waterway, the USVs either
+                                   revert to their original formation or switch to a new one suited for the task. Moreover, a
+                                   virtual structure strategy is employed to accomplish the formation, ensuring that the state
+                                   vector ηi and velocity vector vi of the USVi asymptotically track the desired trajectories ηid
+                                   and vid ; that is, lim ∥ηi − ηid ∥ = 0 and lim ∥vi − vid ∥ = 0.
+                                                         t→∞                         t→∞
+
+
+                                   3. Main Results
+                                         This paper presents a hybrid control framework as shown in Figure 2, which com-
+                                   bines an improved artificial potential field, model predictive control, and an extended state
+                                   observer to enable formation keeping and obstacle avoidance for USVs. The improved artifi-
+                                   cial potential field module plans collision-free reference trajectories and supplies the model
+                                   predictive controller with path and velocity set-points. Subject to input constraints, this
+                                   controller performs multi-step prediction and real-time optimization to generate optimal
+                                   control commands for coordinated motion and safe navigation. The extended state observer
+                                   estimates and compensates for unmodeled dynamics and external maritime disturbances.
+
+
+                                                                                             Interference
+
+                                                                                                       di
+
+                                              pid                xref                  ui*                  yi
+                                      VSM                 IAPF               MPC                USVi
+                                                    -                   -
+                                                                        vi     dˆi
+                                                    ηi                                            xi
+                                                                                       ESO
+
+
+
+
+                                   Figure 2. A block diagram of the control scheme based on IAPF-ESO-MPC.
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                               5 of 17
+
+
+
+                                   3.1. Controller Design
+                                   3.1.1. Formation Control Based on Virtual Structure
+                                       Inspired by works in [26,27], the virtual structural particles are modeled as a second-
+                                   order system with both kinematic and dynamic characteristics:
+                                                                                  (   .
+                                                                                      pi = qi
+                                                                                      .                                           (3)
+                                                                                      qi = ui
+
+                                        In this context, pi and qi represent the position and velocity vectors of the virtual struc-
+                                   tural particle of the USVi in the fixed coordinate system, while ui denotes its control input.
+                                        To ensure the convergence of the position and velocity of the virtual structural particle
+                                   to the desired values, the control law is designed as follows:
+                                                                                                  
+                                                                      ui = c1 pid − pi + c2 qid − qi                              (4)
+
+                                   where c1 and c2 are the position and velocity control coefficients, respectively, and pid and
+                                   qid represent the desired position and velocity of the virtual structural particle of the USVi
+                                   in the fixed coordinate system.
+                                         Substituting Equation (4) into Equation (3) yields a second-order linear system:
+                                                                      ..      .                 .d
+                                                                      pi + c2 pi + c1 pi = c2 pi + c1 pid                         (5)
+
+                                        The position and velocity of the formation reference point in the fixed coordinate
+                                   system are given by pr and qr . The desired position and velocity of the virtual structural
+                                   particle of the unmanned vehicle in the fixed coordinate system are given by
+
+                                                                       pid = pr + R(ψr ) Lri
+                                                                  (
+                                                                                  ·                    .                          (6)
+                                                                       qid = qr + R(ψr ) Lri + R(ψr ) Lri
+                                                     "                   #
+                                                         cos ψr − sin ψr
+                                   where R(ψr ) =                          represents the coordinate transformation matrix, ψr
+                                                         sin ψr  cos ψr
+                                                                                                         "     #
+                                                                                                           l 0
+                                   denotes the heading angle of the formation reference point, and L =           is the formation
+                                                                                                           0 l
+                                   scaling factor. The term ri represents the relative position between the virtual structural
+                                   particle of the USVi and the formation reference point. If ri remains constant, the formation
+                                   is maintained; if ri varies, formation reconfiguration is achieved.
+
+                                   3.1.2. Improved Artificial Potential Field Method
+                                         In complex environments such as narrow waterways, when multiple unmanned vehi-
+                                   cles approach a target point, the traditional attractive potential field increases infinitely [24].
+                                   This can lead to over-adjustment and oscillation of the unmanned vehicles, making smooth
+                                   arrival at the target difficult. Therefore, this study adopts a saturated attractive potential
+                                   field to limit the attraction near the target. When an unmanned vehicle is within a prede-
+                                   fined saturation threshold distance from the target, the attraction increases linearly. If the
+                                   distance exceeds this threshold, the attraction reaches its maximum value and remains con-
+                                   stant. This design prevents an infinite increase in attraction, ensuring that the unmanned
+                                   vehicle can decelerate smoothly and accurately reach its target position. The details of the
+                                   design are outlined below.
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                                         6 of 17
+
+
+
+                                        The improved expression of the attractive potential field is as follows:
+
+                                                                                                  2
+                                                                       
+                                                                       1k         qi − qgoal         ,        qi − qgoal ≤ ρ
+                                                                           2 att
+                                                        Uatt (qi ) =                                                                        (7)
+                                                                                   1        2
+                                                                       
+                                                                                   2 k att ρ ,                 qi − qgoal > ρ
+
+                                        Here, ρ denotes the saturation distance threshold.
+                                        The attractive force Fatt (qi ) is obtained by computing the negative gradient of the
+                                   attractive potential field Uatt (qi ):
+                                                                                                  
+                                                                                   −katt q − q                         qi − qgoal ≤ ρ
+                                                                                           i    goal ,
+                                                Fatt (qi ) = −∇Uatt (qi ) =                                                                 (8)
+                                                                                                0,                     qi − qgoal > ρ
+
+                                        Within the vicinity of target ρ, the attractive force increases as the distance decreases,
+                                   vanishing at the target point. Beyond this region, the attractive force is zero, implying that
+                                   the potential field no longer influences unmanned vehicles at greater distances. Introducing
+                                   a saturation mechanism enables the attractive potential field to retain an appropriate
+                                   magnitude near the target, thereby preventing unmanned vehicles from undergoing severe
+                                   oscillations or overcompensating.
+                                        In narrow waterways and other complex environments, USVs must avoid collisions
+                                   with both surrounding obstacles and neighboring craft. Accordingly, the formation control
+                                   algorithm must maintain the desired geometry while guaranteeing navigational safety in
+                                   obstacle and inter-vehicle collision avoidance. To enable a USV formation to transit narrow
+                                   waterways without becoming trapped in local optima, we propose a partitioned repulsive
+                                   potential field method that ensures safe clearance of boundaries and obstacles. The channel
+                                   is divided into discrete zones, and the repulsive force is dynamically scaled according to
+                                   each USV’s distance from the boundaries, thereby enabling smooth obstacle avoidance
+                                   within confined waters.
+                                        Figure 3 depicts typical narrow waterways, including ship locks and canals. Let
+                                   the channel have a total width 2d and be divided symmetrically about its centerline. A
+                                   repulsive potential field is imposed along both boundaries to confine the maneuvering
+                                   space of USVs and guarantee safe transit through the central corridor. The formulation of
+                                   the repulsive potential field, and thus the resultant repulsive force, is identical for USVs
+                                   located between the upper boundary and centerline and those between the centerline and
+                                   lower boundary.
+
+                                                                                                                    upper    (d )
+                                                                                                                    boundary
+                                                                                                 d2
+                                                                                                                    dm
+
+
+                                                                                                          d1
+
+                                                                                                                   dn
+
+
+
+                                                                                                                    water
+                                                                                                                             (0)
+                                                                                                                    center
+
+                                   Figure 3. Schematic diagram of zonal design for narrow waterways.
+
+                                        Based on the partitioning of the repulsive potential field, the waterway is divided
+                                   into three distinct zones: the safety zone, the buffer zone, and the danger zone. The safety
+                                   zone, denoted as Zone (0 − dn ), corresponds to the region in which the USV can safely
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                                 7 of 17
+
+
+
+                                   traverse the central section of the waterway, with minimal or no repulsive force. The
+                                   buffer zone, denoted as Zone (dn − dm ), is the area in which the USV gradually approaches
+                                   the waterway boundaries, and the repulsive force increases to prevent the vehicle from
+                                   getting too close. Finally, in the danger zone, denoted as Zone (dm − d), the repulsive force
+                                   escalates sharply to ensure that the USV quickly moves away from the boundary region.
+                                        The expression for the improved repulsive potential field is as follows:
+                                                                  
+                                                                  
+                                                                   0, ∥qi − qb1 ∥ ≥ d1
+                                                                  
+                                                                                            2
+                                                                    1         1         1
+                                                 Urep−top (qi ) =     k
+                                                                    2 rep1 d1   −  ∥qi −qb1 ∥
+                                                                                                 , d2 ≤ ∥qi − qb1 ∥ < d1            (9)
+                                                                                            2
+                                                                   1
+                                                                                1         1
+                                                                    2 k rep2 ∥q −q ∥ − d         , ∥qi − qb1 ∥ < d2
+                                                                  
+                                                                                   i   b1       2
+
+
+                                        In this expression, krep1 and krep2 are the coefficients of the repulsive potential field,
+                                   qb1 represents the position vector of the upper boundary of the narrow waterway, d1 is the
+                                   distance threshold of the buffer zone, and d2 is the distance threshold of the danger zone.
+                                        The repulsive force Frep (qi ) is obtained by computing the negative gradient of the
+                                   repulsive potential field Urep (qi ):
+                                                      
+                                                      
+                                                       0, ∥qi− qb1 ∥ ≥ d1                  
+                                                      
+                                                                1        1           1
+                                                      
+                  Frep−top (qi ) = −∇Urep−top (qi ) =   krep1 d − ∥q −q ∥ ·                2    , d2 ≤ ∥qi − qb1 ∥ < d1            (10)
+                                                              1      i   b1
+                                                                               ∥qi −qb1 ∥
+                                                                   1
+                                                                         − d1 ·        1
+                                                      
+                                                                                             2 , ∥qi − qb1 ∥ < d2
+                                                       krep2
+                                                      
+                                                               ∥q −q ∥
+                                                                    i   b1     2       ∥qi −qb1 ∥
+
+                                        The resultant potential field is formed through the superposition of the attractive
+                                   and repulsive potential fields, denoted as Utotal (qi ) = Uatt (qi ) + ∑ Urep (qi ). The behavior
+                                   of the USVi within this field is governed by the resultant force. By taking the negative
+                                   gradient of the resultant potential field, we can obtain the resultant force acting on the
+                                   USVi : Ftotal (qi ) = Fatt (qi ) + ∑ Frep (qi ). This resultant force Ftotal (qi ) provides the USVi
+                                   with comprehensive navigation and obstacle avoidance information, which will serve as
+                                   the desired input for model predictive control to optimize the vehicle’s motion trajectory.
+
+                                   3.1.3. Extended State Observer
+                                        This study utilizes the extended state observer as the central mechanism for distur-
+                                   bance estimation and compensation. Originally proposed by Professor Jingqing Han [28],
+                                   the extended state observer serves as a critical component of the active disturbance rejection
+                                   control framework. In contrast to the traditional Luenberger observer, it offers several key
+                                   advantages: it does not require an accurate system model, it can estimate unknown distur-
+                                   bances as additional states, and it allows for straightforward parameter tuning, primarily
+                                   by selecting the observer’s bandwidth. These features make the extended state observer
+                                   particularly effective for unmanned surface vehicle systems in marine environments, where
+                                   obtaining precise dynamic parameters is challenging and external disturbances are complex
+                                   and unpredictable.
+                                        First, the mathematical model of USVi in (1) is rewritten as follows:
+
+                                                                Mi∗ vi = −Ci∗ (vi )vi − Di∗ (vi )vi + τi + di                      (11)
+
+                                   where Mi∗ , Ci∗ , and Di∗ represent nominal values that can be derived using computational
+                                   fluid dynamics or empirical methods. di = τiw + f i (vi ) represents the unknown dynamics
+                                   of the USV, including external environmental disturbances, internal model uncertainties,
+                                   and an uncertain inertia matrix.
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                                  8 of 17
+
+
+
+                                        Inspired by the work in [29], a second-order extended state observer is proposed to
+                                   estimate the unknown terms in the system:
+                                                                 ·
+                                                                 v̂ = −Kv v̂ − v  + M∗−1 τ + σ̂
+                                                                    i      1 i      i   i   i     i
+                                                                                                                                    (12)
+                                                                 ·        v
+                                                                                      
+                                                                  σ̂ i = −K2 v̂i − vi
+
+                                            Here, Kv1 , Kv2 ∈ R3+×3 represents the diagonal observation gain matrix, while
+                                                                                                 h       −1               −1 i T
+                                   v̂i , σ̂i indicates the estimated value of vi , σ i . σi =      miu∗      f iu , mri ∗     f ir ∈ R2 ,
+                                                                                         T
+                                   Mi∗ = diag miu∗ , mri ∗ ∈ R2×2 , and τ i = τiu , τir ∈ R2 .
+                                                                                 
+
+                                                ei = v̂i − vi and σ
+                                            Let v                 e i = σ̂ i − σ i denote the estimation errors. Through the use
+                                   of Equations (11) and (12), the estimation errors of the extended state observer can be
+                                   expressed as follows:                  .
+                                                                          v  e i = − Kv v
+                                                                                       1 i + σi
+                                                                                         e   e
+                                                                              .               .                                      (13)
+                                                                              e i = − Kv v
+                                                                                       2 i − σi
+                                                                          σ             e
+
+                                       To facilitate the subsequent stability analysis of the extended state observer, the fol-
+                                   lowing assumption is made:
+                                                                                                                   .
+                                    Assumption 1: The derivative of the nonlinear function dik (·), denoted by dik (·), k = u, v, r , is
+                                   bounded and satisfies the condition given in Equation (14).
+
+                                                                         .
+                                                                                    ∗
+                                                                         dik (·) ≤ dik , k = u, v, r                                (14)
+                                            ∗
+                                   where dik  ∈ R+ . Since the control input of the USV is bounded, its velocity must also be
+                                   bounded, which justifies Assumption 1.
+                                        To meet the real-time control requirements imposed on the USV and enable integration
+                                   with model predictive control, the continuous extended state observer is discretized as
+                                   follows:          (                      h                                    i
+                                                        v̂i,k+1 = v̂ik + Ts −Kv1 v̂ik − vik + Mi∗ −1 τ ik + σ̂ik
+                                                                                             
+                                                                                                                          (15)
+                                                        σ̂ i,k+1 = σ̂ ik + Ts −Kv2 v̂ik − vik
+                                                                                             
+
+                                       In this case, Ts represents the sampling period and is set to 0.1 s. Within the nominal
+                                   model control framework, the disturbance rejection control law based on the extended state
+                                   observer is formulated as
+                                                                                 Z                    
+                                                            τ i = Mi∗ −K3 zi1 − K4 zi1 dt + vid − σ̂ i                    (16)
+
+                                   where K3 and K4 represent the diagonal control gain matrix, zi1 = vi − vid represents the
+                                   velocity tracking error of the USVi , and vid represents the desired velocity of the USVi .
+
+                                   3.1.4. Model Predictive Control
+                                        Model predictive control, an advanced optimal control framework, offers significant
+                                   advantages in handling multivariable coupled systems and receding horizon prediction. Its
+                                   inherent adaptability and robustness make it well suited to complex marine environments,
+                                   and its constraint-handling capability is indispensable in practice [30]. Building on the dis-
+                                   turbance and model information furnished by the extended state observer in Section 3.1.3,
+                                   we design a model predictive controller to drive the vessels of the multi-USV formation
+                                   toward velocity consensus through optimal control inputs.
+                                        To satisfy the computational demands of real-time maritime operation without de-
+                                   grading obstacle avoidance performance, the controller is implemented in discrete time.
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                                              9 of 17
+
+
+
+                                   Specifically, the continuous dynamic model (11) is discretized with a sampling period Ts
+                                   using the forward Euler method, yielding the following discrete-time representation:
+                                                                                 
+                                            vi (k + 1) = I − Mi∗−1 Ts (Ci∗ + Di∗ ) vi (k) + Mi∗−1 Ts τi (k) + Mi∗−1 Ts di (k)                   (17)
+
+                                        By selecting xiv (k) = [vi (k), τi (k − 1)] T to be the state vector and using the increment
+                                   of ∆uiτ (k) = τi (k ) − τi (k − 1) as the control input, we can derive the state-space model of
+                                   the control system as follows:
+
+                                                           xiv (k + 1) = Aiv xiv (k) + Biv ∆uiτ (k ) + Eiv di (k )                              (18)
+
+                                                                           yiv (k) = Civ xiv (k)                                    (19)
+                                                                    "                                     #       "          #
+                                                                     I3 − Mi∗−1 Ts Ci∗ + Di∗     Mi∗−1 Ts           Mi∗−1 Ts
+                                                                                              
+                                        In this context, Aiv =                                              , B =              , Eiv =
+                                                                                 03                 I3                 I3
+                                   "          #
+                                     Mi∗−1 Ts                                                    h      i
+                                                , and yiv constitute the output vector, Civ = I3 03 . The recursive expression
+                                      03 × 1
+                                   for the predicted state vector xiv is given by
+
+                                                       xiv (k + 1|k) = Aiv xiv (k|k) + Biv ∆uiτ (k |k) + Eiv di (k|k )                          (20)
+
+                                                       xiv (k + 2|k )     = Aiv 2 xiv (k|k) + Aiv Biv ∆uiτ (k|k)+
+                                                                                                                                                (21)
+                                                                          Biv ∆uiτ (k + 1|k ) + (Aiv Eiv + Eiv )di (k|k)
+
+                                                                                             ...
+                                                                                              N p −1
+                                                                            Np                         N p −1− j
+                                                 xiv (k + Np k) =        Aiv xiv (k|k) + ∑ Aiv                     Biv ∆uiτ (k + j|k)+
+                                                                                               j =0                                             (22)
+                                                                         N p −1
+                                                                                  j
+                                                                           ∑ Aiv Eiv di (k|k )
+                                                                           j =0
+
+                                        Similarly, the recursive formula for the predicted output vector yiv is given by
+
+                                                  yiv (k + 1|k) = Civ Aiv xiv (k|k ) + Civ Biv ∆uiτ (k|k) + Civ Eiv di (k|k )                   (23)
+
+                                                       yiv (k + 2|k) = Civ Aiv 2 xiv (k|k) + Civ Aiv Biv ∆uiτ (k|k)+
+                                                                                                                                                (24)
+                                                             Biv ∆uiτ (k + 1|k) + Civ (Aiv Eiv + Eiv )di (k |k)
+
+                                                                                       ...
+                                                                                              N p −1
+                                                                            Np                             N p −1− j
+                                             yiv (k + Np k) =      Civ Aiv xiv (k|k ) + ∑ Civ Aiv                      Biv ∆uiτ (k + j|k )+
+                                                                                               j =0                                             (25)
+                                                                   N p −1
+                                                                                  j
+                                                                        ∑ Civ Aiv Eiv di (k|k)
+                                                                    j =0
+
+                                        Based on the recursive relationship above, the following prediction equations are used
+                                   to characterize the relationship between the predicted output sequence and the control
+                                   increment sequence:
+                                                                    Yiv = Φxiv + Γ∆Uiτ + Ψdi                               (26)
+
+                                   where         Yiv               =                   [yiv (k + 1|k), yiv (k + 2|k), . . . , yiv (k + N p|k)]T ,
+                                   ∆Uiτ                  =                        [∆uiτ (k|k), ∆uiτ (k + 1|k), . . . , ∆uiτ (k + Nc − 1|k)]T ,
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                                                              10 of 17
+
+
+                                                                                                                            h                                          i
+                                                                                                                                                                  Np
+                                   Φ                                          =                                                 Civ Aiv , Civ A2iv , . . . , Civ Aiv       ,
+                                                                                                                
+                                           Civ Biv                    03             ...          03
+                                      C A B                        Civ Biv          ...          03             
+                                      iv iv iv                                                                  
+                                   Γ=        ..                       ..            ..            ..            , and
+                                     
+                                              .                        .               .           .
+                                                                                                                 
+                                                                                                                 
+                                             N p −1                   N p −2                     N p− Nc
+                                       Civ Aiv      Biv       Civ Aiv          Biv   ...    Civ Aiv        Biv
+                                           "                                                                     #T
+                                                                                               N p −1
+                                        Ψ = Civ Eiv , Civ Aiv Eiv + Civ Eiv , . . . , Civ ∑              nE
+                                                                                                        Aiv           .
+                                                                                                            iv
+                                                                                                n =0
+                                        The following constraints are established based on the control objectives:
+
+                                                                      umin ≤ u(k ) ≤ umax , ∀k ∈ [0, Nc − 1]                                                      (27)
+
+                                                       ∆umin ≤ u(k + i ) − u(k + i − 1) ≤ ∆umax , i ∈ [0, Nc − 1]                                                 (28)
+
+                                        Equation (27) represents the constraint on the control input, ensuring that the com-
+                                   puted control values remain within a feasible range. Equation (28) represents the con-
+                                   straint on the rate of change in the control input, ensuring a smooth transition between
+                                   control commands.
+                                        To ensure the convergence of the formation tracking velocity to the desired value, the
+                                   cost function for the USVi is defined as follows:
+
+                                                               Np                                                Nc−1
+                                                  Jiv (k) =    ∑ ∥yiv (k + j|k) − vid (k + j)∥2Qiv + ∑                      ∥∆u(k + j|k)∥2Ri                      (29)
+                                                               j =1                                                  j =0
+
+
+                                        Here, yiv (k + j|k) and ∆u(k + j|k) represent the predicted values of yiv (k + j) and
+                                   ∆u(k + j) at the k − th time step, respectively, and vid = [uid , vid , rid ] T denotes the desired
+                                   velocity of the USVi , which is obtained using the improved artificial
+                                                                                                              potential field method:
+                                                                                                                                
+                                   uid (k) = k u Ftotal,i (k) , vid = kv Ftotal,i (k) , ψid (k) = arctan2 Ftotal,i,y (k), Ftotal,i,x (k ) , and
+                                             ψ (k )−ψ (k −1)
+                                   rid (k) = id    Ts
+                                                     id
+                                                           , where k u , kv represents the velocity proportional gain, and Qiv and
+                                   Ri are the weight matrices.
+                                         By substituting Equation (26) into Equation (29), we can formulate the model predictive
+                                   control problem for the USVi at the sampling time k in a standard quadratic form:
+                                                                                                                                  
+                                                                   ∗              1 T
+                                                                 ∆Uiτ    = argmin ∆Uiτ H∆Uiτ + f ivT ∆Uiτ                                                         (30)
+                                                                             ∆Uiτ 2
+
+                                         Here, the Hessian matrix H = Φ T Qiv Φ + Ri and the gradient vector
+                                                                                                                                  T
+                                   f ivT  = Φ T Qiv ( ΓY(k) + Ψ − Vid ), Vid =
+                                                                                               
+                                                                                                 vid (k + 1), . . . , vid k + Np      , and
+                                   Qiv = diag{Qiv , Qiv , . . . , Qiv } ∈ R Np nx × Np nx represent the extended state weight ma-
+                                   trices, while Ri = diag{Ri , Ri , . . . , Ri } ∈ R Nc nu × Nc nu denotes the extended control
+                                   weight matrix.
+                                         To improve computational efficiency and meet the real-time requirements imposed
+                                   on the USV, a rolling-horizon optimization strategy is employed. By solving the quadratic
+                                   programming optimization problem (30), we can obtain the optimal control input increment
+                                   sequence for the USVi :
+
+                                                ∆Uiτ ∗ = [∆uiτ ∗ (k|k), ∆uiτ ∗ (k + 1|k ), . . . , ∆uiτ ∗ (k + Nc − 1|k )] T                                      (31)
+
+                                        The optimal control force and torque τi∗ (k ) = τi (k − 1) + ∆uiτ
+                                                                                                       ∗ ( k ) are derived us-
+
+                                   ing only the first element ∆uiτ ∗ (k|k) of the sequence. At each sampling time, ∆uiτ   ∗ is
+
+                                   recalculated and the USVi performs rolling optimization by repeatedly calculating and
+                                   executing τi∗ .
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                                         11 of 17
+
+
+
+                                   3.2. Stability Analysis
+
+                                    Lemma 1: Consider the extended state observer described by Equation (12). Under the conditions
+                                   specified in Assumption 1, there exists an observer gain matrix L such that the observation error
+                                   remains bounded and eventually converges to a small region around the origin.
+                                    Proof of Lemma 1: Let ei = [ei1 , ei2 ] T denote the estimation error of the USVi in the
+                                   multi-USV formation, where ei1 = vi − v̂i , ei2 = di − d̂i , and d̂i represent the extended state
+                                   observer disturbance estimates. According to Equation (14), the estimation error system
+                                   can be expressed as follows:                              .
+                                                                           .
+                                                                           ei = Aie ei + Bie di                                 (32)
+                                                 "          #              " #
+                                                   −Li1 Ii2                   0
+                                   where Aie =                and Bie =          .
+                                                   −Li2 0                    Ii2
+                                        Select a Lyapunov function, given by the following equation:
+
+                                                                                     V1 = ei T Pie ei                                       (33)
+
+                                   where Pie is a positive-definite matrix. Taking the derivative of V1 , we obtain
+                                                                    .                                          .
+                                                                    V 1 = ei T Aie
+                                                                                T
+                                                                                   Pie + PAie ei + 2ei T Pie Bie di                         (34)
+
+                                             T P + P A = −Q be a positive-definite symmetric matrix. Then,
+                                        Let Aie ie  ie ie  ie
+
+                                                                          .                                    .
+                                                                          V 1 = −ei T Qie ei + 2ei T Pie Bie di                             (35)
+                                                                                 .
+                                        According to Assumption 1, di ≤ γ. Let λmin (Qie ) denote the smallest eigenvalue
+                                   of Qie ; thus, −ei Qie ei ≤ −λmin (Qie )∥ei ∥2 . Therefore,
+                                                                     .
+                                                                    V 1 ≤ −λmin (Qie )∥ei ∥2 + 2∥Pie Bie ∥∥ei ∥γ                            (36)
+
+                                                         2∥Pie Bie ∥γ .
+                                        When ∥ei ∥ >     λmin (Qie )
+                                                                     , V1     < 0.
+                                                                                                                                       2∥P B ∥ γ
+                                        Consequently, the observation error ei ultimately converges to a ball of radius λ ie(Qie )
+                                                                                                                         min    ie
+                                   centered at the origin. By suitably adjusting the observer gain L, we can increase the
+                                   parameter λmin (Qie ), thereby shrinking the convergence radius and improving observation
+                                   accuracy. □
+
+                                    Theorem 1: Consider the USV formation system defined in Equation (1). The optimal control
+                                   inputs obtained using the improved artificial potential field method, combined with model predictive
+                                   control, guarantee that each USV asymptotically converges to the desired velocity.
+                                    Proof of Theorem 1. For the USV formation, we adopt the optimal cost function at time
+                                   step k, defined in Equation (29), as the Lyapunov candidate V2 (k):
+
+                                                 V2 (k ) =  ∗
+                                                         ( J (k) = minJ (k)                                                        )
+                                                             Np                                            Nc−1                             (37)
+                                                 = min       ∑ ∥yiv (k + j|k) − vid (k +       j)∥2Q      + ∑ ∥∆u(k +   j|k)∥2Ri
+                                                                                                     iv
+                                                             j =1                                           j =0
+
+
+                                        It can be observed that equality in expression V2 (k) ≥ 0 holds if and only if k = 0.
+                                   Meanwhile, V2 (k) ≤ J (k). To prove V2 (k + 1) ≤ V (k), an intermediate variable J (k + 1) is
+                                   introduced. The following derivation establishes the relationship between J (k + 1) and
+                                   V2 (k):
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                                   12 of 17
+
+
+
+
+                                    Np                                                             Nc−1
+                 J ( k + 1)   = ∑ ∥yiv (k + j + 1|k + 1) −vid (k + j + 1|k + 1)∥2Qiv + ∑ ∥∆uiτ (k + j + 1|k + 1)∥2Ri
+                                    j =1                                                           j =0
+                                    Np                                           Nc−1
+                                   ∗ (k + j|k) − v (k +
+                              = ∑ yiv             id              j|k)∥2Q      + ∑ ∥∆uiτ (k + j|k)∥2 R
+                                                                          iv
+                                    j =2                                         j =1
+                                    Np
+                                                                                                                                      (38)
+                                   ∗ (k + j|k) − v (k +
+                              = ∑ yiv             id              j|k )∥2Q +
+                                                                          iv
+                                 j =1
+                               Nc−1                                                     2                   2
+                                                     2     ∗ (k|k) − v (k|k)                      ∗ (k|k)
+                                   ∑ ∥∆uiτ (k + j|k)∥Ri − yiv         id                Qiv
+                                                                                              − ∆uiτ        Ri
+                                   j =0
+                                         ∗ (k|k) − v (k|k)          2         ∗ (k|k)     2
+                              = V (k) − yiv         id              Qiv
+                                                                          − ∆uiτ          Ri
+
+                                                According to [31], J (k + 1) ≤ V2 (k) holds, which confirms V2 (k + 1) ≤ V2 (k). Based
+                                           on the Lyapunov stability theory, the outer-loop subsystem is thus asymptotically stable.
+                                           This concludes the proof of Theorem 1. □
+
+                                                In summary, the proposed IAPF-ESO-MPC control scheme is theoretically proven to
+                                           be stable, effectively compensates for system uncertainties and external disturbances, and
+                                           ensures accurate formation control and safe navigation of unmanned surface vehicles.
+
+                                           4. Simulation Results and Analysis
+                                                To verify the effectiveness of the formation control and obstacle avoidance method,
+                                           simulation experiments of a multi-unmanned vehicle formation were conducted. The
+                                           simulation scenarios encompassed two typical working conditions: one involved the for-
+                                           mation avoiding obstacles in static and dynamic multi-obstacle environments, while the
+                                           other addressed its safe traversal of narrow waterways through formation reconfigura-
+                                           tion. The simulation experiments replicated the characteristics of complex water envi-
+                                           ronments through multiple scenarios, providing a systematic framework to evaluate the
+                                           real-time performance, obstacle avoidance reliability, and cooperative adaptability of the
+                                           control algorithm.
+
+                                           4.1. Avoiding Static and Dynamic Obstacles
+                                                Consider a formation system composed of three unmanned vehicles, initially posi-
+                                           tioned at (0, 0), (5, 5), and (5, −5).The vehicles form an isosceles triangle, with each side
+                                                                      √ √
+                                           having a length of 5 2, 5 2, 10 . Ocean disturbances are modeled using a first-order
+                                                                                              .k
+                                                                                              k τ k = wk , µk > 0, k = u, v, r, where
+                                           Gaussian–Markov process, denoted by τ iw + µiw         iw     i   iw
+                                             k
+                                           wi represents white noise. The time constant is set to µiw   k = 0.5, and the mean white
+
+                                           noise wik is zero, with a variance of 0.5. The sampling period of the model predictive
+                                           controller is Ts = 0.1, the prediction horizon is Np = 20, and the control horizon is Nc = 5.
+                                           Reference paths are generated offline using Gaussian functions. Based on the aforemen-
+                                           tioned simulation parameters and disturbance settings, the obstacle avoidance performance
+                                           is determined.
+                                                As demonstrated in Figure 4, the multi-USV system, based on the hybrid algorithm
+                                           proposed in this paper, effectively avoids both dynamic and static obstacles while ensuring
+                                           that no collisions occur between the vehicles during operation. Additionally, the proposed
+                                           algorithm enables the formation to effectively track the predefined reference path and avoid
+                                           obstacles in a reasonable manner.
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                               13 of 17
+
+
+
+
+                                                          (a)                                              (b)
+
+
+
+
+                                                         (c)                                               (d)
+
+                                   Figure 4. Formation obstacle avoidance and tracking: (a) USV trajectory; (b) distances between USVs;
+                                   (c) minimum distances between USVs and obstacles; (d) control inputs of USVs.
+
+                                   4.2. Navigating Through Narrow Waterways
+                                         During mission execution, the multi-USV formation frequently encounters narrow
+                                   waterways or areas dense with obstacles, hindering its ability to maintain the original
+                                    formation. Consequently, flexible formation adjustments and real-time obstacle avoidance
+                                    are necessary to ensure safe passage. The initial positions of the formation members are
+                                   (−3, 2), (−10, 5),and (−10, −3), arranged in a triangular formation with a side length of
+                                       √      √
+                                      2 34, 2 34, 12 , as defined by the virtual structure. A narrow area with a width of 6 is
+                                    also established, as shown in Figure 5.
+                                         Figure 5 presents an overhead view of the USV formation navigating through a narrow
+                                   waterway. As shown in Figures 5–7, the formation moves smoothly through the narrow
+                                   passage, following a continuous and stable trajectory. During the formation phase, the
+                                   positions and headings of each USV are initially randomized. Once the formation is
+                                    established, it maintains its structure throughout the movement. Upon encountering a
+                                    narrow waterway, the formation transitions to a single column to pass through it and
+                                   promptly returns to its original formation after clearing the passage, ultimately reaching
+                                    the target point. Additionally, no collisions occur between the USVs during movement.
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                         14 of 17
+
+
+
+
+                                   Figure 5. Performance in navigating narrow waterway.
+
+
+
+
+                                   Figure 6. Distances between USVs.
+
+
+
+
+                                                          (a)                                               (b)
+
+                                   Figure 7. Status of USVs: (a) control input of USVs; (b) speed and heading of USVs.
+
+                                       To further evaluate the algorithm’s applicability, we examined obstacle avoidance and
+                                   formation behavior in an S-shaped narrow waterway. The formation is configured as a
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                             15 of 17
+
+
+
+                                   triangle, with initial positions at (10, 56), (10, 44), and (20, 50). The simulation results are
+                                   depicted in Figures 8 and 9.
+
+
+
+
+                                   Figure 8. Performance in navigating an S-shaped narrow waterway.
+
+
+
+
+                                   Figure 9. Control input of USVs.
+
+                                        The simulation results demonstrate that the proposed algorithm allows the vehicles
+                                   to successfully navigate through the S-shaped narrow waterway by adapting their forma-
+                                   tion, swiftly restoring the original formation after they pass through. This validates the
+                                   applicability and robustness of the proposed algorithm.
+
+                                   5. Conclusions
+                                         This paper addresses the control challenges faced by unmanned vehicle fleets in com-
+                                   plex marine environments and proposes an integrated control strategy that combines an
+                                   enhanced artificial potential field method with model predictive control. Through theoreti-
+                                   cal analysis and simulation, the effectiveness and practicality of the proposed method are
+                                   validated. The improved artificial potential field method overcomes the inherent limitations
+                                   of traditional potential field approaches. Specifically, the saturated attractive potential field
+                                   eliminates oscillations near the target, while the partitioned repulsive potential field ensures
+                                   that the fleet can safely navigate narrow waterways, offering a novel solution for path
+                                   planning in constrained environments. The introduction of the extended state observer
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                                    16 of 17
+
+
+
+                                   significantly improves the system’s robustness against disturbances, enabling accurate
+                                   estimation of unknown dynamics and external environmental perturbations and providing
+                                   reliable state information for subsequent controller design. The model predictive controller
+                                   excels in managing system constraints, optimizing trajectory tracking and obstacle avoid-
+                                   ance by incorporating potential field data into the objective function. The rolling-horizon
+                                   strategy guarantees real-time control, effectively meeting the obstacle avoidance require-
+                                   ments imposed on the fleet. Stability analysis based on Lyapunov theory confirms the
+                                   asymptotic stability of the multi-unmanned vehicle system, and the simulation results
+                                   demonstrate the method’s effectiveness in scenarios such as static and dynamic obstacle
+                                   avoidance and formation transitions in narrow waterways, highlighting its robustness
+                                   and adaptability.
+                                        It is worth mentioning that the obstacles considered in this paper include reefs, shoals,
+                                   locks, floating debris and so on, while vessel-related obstacles are not addressed. In future
+                                   research, we will further explore how to incorporate COLREGs into the design framework,
+                                   especially in multi-vessels collaboration and collision avoidance tasks in complex environ-
+                                   ments. Moreover, we will aim to use more formal and explicit collision risk indices (CRI) or
+                                   similar quantitative risk metrics to monitor real-time risk levels and integrate them with
+                                   COLREGs to enhance transparency and interpretability in high-stakes environments.
+
+                                   Author Contributions: Conceptualization, H.S. and M.P.; methodology, H.S. and Q.X.; software, Q.X.;
+                                   validation, Z.L. and H.L.; formal analysis, H.S. and Q.X.; investigation, H.S. and H.L.; resources, M.P.;
+                                   data curation, H.S. and Q.X.; writing—original draft preparation, H.S. and Q.X.; writing—review and
+                                   editing, M.P. and Z.L.; visualization, H.S., Q.X. and Z.L.; supervision, M.P.; project administration,
+                                   H.S.; funding acquisition, H.S. and M.P. All authors have read and agreed to the published version of
+                                   the manuscript.
+
+                                   Funding: This study was partially supported by the National Key Research and Development Pro-
+                                   gram of China (Grant No.2022YFB4301401) and the Guangxi Science and Technology Infrastructure
+                                   and Talent Development Program (Grant No. GUIKE AD25069109).
+
+                                   Data Availability Statement: The data that support the findings of this study are available from the
+                                   corresponding author upon reasonable request.
+
+                                   Conflicts of Interest: The authors declare no conflicts of interest.
+
+References
+1.    Sui, B.; Zhang, J.; Liu, Z. Prescribed-time formation tracking control for underactuated USVs with prescribed performance. J. Mar.
+      Sci. Eng. 2025, 13, 480. [CrossRef]
+2.    Luo, Q.; Wang, H.; Li, N.; Zheng, W. Multi-unmanned surface vehicle model-free sliding mode predictive adaptive formation
+      control and obstacle avoidance in complex marine environment via model-free extended state observer. Ocean Eng. 2024,
+      293, 116773. [CrossRef]
+3.    Zhang, S.; Zhang, Q.; Xu, L.; Xu, S.; Zhang, Y.; Hu, Y. Dynamic sliding mode formation control of unmanned surface vehicles
+      under actuator failure. J. Mar. Sci. Eng. 2025, 13, 657. [CrossRef]
+4.    Yan, X.; Jiang, D.; Miao, R.; Li, Y. Formation control and obstacle avoidance algorithm of a multi-USV system based on virtual
+      structure and artificial potential field. J. Mar. Sci. Eng. 2021, 9, 161. [CrossRef]
+5.    Liu, G.; Wen, N.; Long, F.; Zhang, R. A formation control and obstacle avoidance method for multiple unmanned surface vehicles.
+      J. Mar. Sci. Eng. 2023, 11, 2346. [CrossRef]
+6.    Chang, Z.; Zong, G.; Wang, W.; Yue, M.; Zhao, X. Formation control and obstacle avoidance design for networked USV swarm
+      with exogenous disturbance under intermittent communication. IEEE Trans. Netw. Sci. Eng. 2025, 12, 3234–3243. [CrossRef]
+7.    Lin, Y.; Du, L.; Yuen, K.F. Multiple unmanned surface vehicles pathfinding in dynamic environment. Appl. Soft Comput. 2025,
+      172, 112820. [CrossRef]
+8.    Luan, T.; Tan, Z.; You, B.; Sun, M.; Yao, H. Path planning of unmanned surface vehicle based on artificial potential field approach
+      considering virtual target points. Trans. Inst. Meas. Control 2024, 46, 1190–1202. [CrossRef]
+J. Mar. Sci. Eng. 2025, 13, 1436                                                                                                   17 of 17
+
+
+
+9.    Li, W.; Zhang, X.; Wang, Y.; Xie, S. Comparison of linear and nonlinear model predictive control in path following of underactuated
+      unmanned surface vehicles. J. Mar. Sci. Eng. 2024, 12, 575. [CrossRef]
+10.   Zheng, H.; Li, J.; Tian, Z.; Liu, C.; Wu, W. Hybrid physics-learning model based predictive control for trajectory tracking of
+      unmanned surface vehicles. IEEE Trans. Intell. Transp. Syst. 2024, 25, 11522–11533. [CrossRef]
+11.   Jiang, L.; Wang, C.; Shang, X.; Zhang, Z. Two-step event-triggered data driven model predictive control for trajectory tracking of
+      unmanned surface vessel under environmental disturbances. IEEE Trans. Autom. Sci. Eng. 2025, 22, 16801–16813. [CrossRef]
+12.   Morari, M.; Lee, J.H. Model predictive control: Past, present and future. Comput. Chem. Eng. 1999, 23, 667–682. [CrossRef]
+13.   Abdelaal, M.; Hahn, A. Predictive path following and collision avoidance of autonomous vessels in narrow channels. IFAC-
+      PapersOnLine 2021, 54, 245–251. [CrossRef]
+14.   Wang, X.; Liu, J.; Peng, H.; Qie, X.; Zhao, X.; Lu, C. A simultaneous planning and control method integrating APF and MPC to
+      solve autonomous navigation for USVs in unknown environments. J. Intell. Robot. Syst. 2022, 105, 36. [CrossRef]
+15.   Huang, Y.; Zhang, Z.; Sun, Q.; Li, Y. A formation motion control algorithm of unmanned surface vehicles based on DMPC and
+      improved APF under unidirectional topologies. Unmanned Syst. Technol. 2022, 5, 1–11.
+16.   He, Z.; Chu, X.; Liu, C.; Wu, W. A novel model predictive artificial potential field based ship motion planning method considering
+      COLREGs for complex encounter scenarios. ISA Trans. 2023, 134, 58–73. [CrossRef]
+17.   Li, H.; Wang, X.; Wu, T.; Ni, S. A COLREGs-Compliant ship collision avoidance decision-making support scheme based on
+      improved APF and NMPC. J. Mar. Sci. Eng. 2023, 11, 1408. [CrossRef]
+18.   Ning, B.; Sun, Q.; Wang, S.; Fan, Y. Multi-unmanned surface vehicles formation based on DMPC and improved APF Method. In
+      Proceedings of the 2023 IEEE 23rd International Conference on Communication Technology (ICCT), Wuxi, China, 20–22 October
+      2023; IEEE: New York, NY, USA, 2023; pp. 117–122.
+19.   Han, S.; Sun, J.; Ding, S.; Zhou, L. A potential field-based model predictive target following controller for underactuated
+      unmanned surface vehicles. IEEE Trans. Veh. Technol. 2024, 73, 14510–14524. [CrossRef]
+20.   Menges, D.; Tengesdal, T.; Rasheed, A. Nonlinear model predictive control for enhanced navigation of autonomous surface
+      vessels. IFAC-PapersOnLine 2024, 58, 296–302. [CrossRef]
+21.   Li, H.; Wang, X.; Soares, C.G.; Ni, S. A collision-avoidance decision-making scheme based on artificial potential fields and
+      event-triggered control. Ocean Eng. 2024, 306, 118101. [CrossRef]
+22.   Li, W.; Wu, J.; Long, C. Formation control for unmanned surface vehicles based on integrative APF and MPC. In Proceedings of
+      the 2022 IEEE International Conference on Robotics and Biomimetics (ROBIO), Xishuangbanna, China, 5–9 December 2022 2022;
+      IEEE: New York, NY, USA, 2022; pp. 201–206.
+23.   Wang, L.; Pang, W.; Zhu, D. Event-triggered model predictive control algorithm for multi-AUV formation. Ordnance Ind. Autom.
+      2023, 42, 67–77.
+24.   Xue, Y.; Clelland, D.; Lee, B.; Han, D. Automatic simulation of ship navigation. Ocean. Eng. 2011, 38, 2290–2305. [CrossRef]
+25.   Wang, Z.; Im, N. Enhanced Artificial Potential Field for MASS’s Path Planning Navigation in Restricted Waterways. Appl. Ocean
+      Res. 2024, 149, 104052. [CrossRef]
+26.   Do, K.D. Synchronization motion tracking control of multiple underactuated ships with collision avoidance. IEEE Trans. Ind.
+      Electron. 2016, 63, 2976–2989. [CrossRef]
+27.   Zhen, Q.; Wan, L.; Li, Y.; Jiang, D. Formation control of a multi-AUVs system based on virtual structure and artificial potential
+      field on SE(3). Ocean Eng. 2022, 253, 111148. [CrossRef]
+28.   Han, J. Extended state observer for a class of uncertain systems. Control Decis. 1995, 1, 85–88.
+29.   Gu, N.; Peng, Z.; Wang, D.; Shi, Y.; Wang, T. Antidisturbance coordinated path following control of robotic autonomous surface
+      vehicles: Theory and experiment. IEEE/ASME Trans. Mechatron. 2019, 24, 2386–2396.
+30.   Liu, C.; Wang, D.; Zhang, Y.; Meng, X. Model predictive control for path following and roll stabilization of marine vessels based
+      on neurodynamic optimization. Ocean Eng. 2020, 217, 107524. [CrossRef]
+31.   Kong, S.; Sun, J.; Qiu, C.; Wu, Z.; Yu, J. Extended state observer-based controller with model predictive governor for 3-D trajectory
+      tracking of underactuated underwater vehicles. IEEE Trans. Ind. Inform. 2020, 17, 6114–6124. [CrossRef]
+
+
+Disclaimer/Publisher’s Note: The statements, opinions and data contained in all publications are solely those of the individual
+author(s) and contributor(s) and not of MDPI and/or the editor(s). MDPI and/or the editor(s) disclaim responsibility for any injury to
+people or property resulting from any ideas, methods, instructions or products referred to in the content.
+

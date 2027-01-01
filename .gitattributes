@@ -1,0 +1,7 @@
+# Preserve frozen bytes (including CSV line endings) across Git clients.
+* -text
+*.npy binary
+*.pdf binary
+*.png binary
+*.zip binary
+*.mp4 binary

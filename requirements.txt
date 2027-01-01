@@ -1,0 +1,8 @@
+# Direct dependencies for Linux / CPython 3.11. The original torch wheel was 2.6.0+cu124.
+numpy==2.4.6
+scipy==1.17.1
+casadi==3.8.2
+PyYAML==6.0.4
+pytest==9.2.0
+torch==2.6.0
+imageio-ffmpeg==0.8.2
